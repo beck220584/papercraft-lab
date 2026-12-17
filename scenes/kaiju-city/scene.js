@@ -2,6 +2,10 @@
 // Same kit as the harbour scene: harness.js as-is (plus the local pinch patch), all pieces drawn for this brief.
 // BRIEF  a paper waterfront city under attack: a huge dark monster with glowing blue back spines roars at centre,
 //        towers burn and lean, tanks fire from the avenue, missiles streak in, tiny people flee.
+// DIRECTOR'S CUT (Roar's pass, MAX approved trying it 2026-12-18): the 16 s cycle is staged in four acts -
+//        0-5 quiet (breathing, searchlights, patrol only), 5-9 the volley (missiles + shells, scheduled shots),
+//        9-13 the answer (raise, roar, breath), 13-16 embers (ground fires linger). Plus a scorched clearing
+//        printed on the ground in front of the monster: nothing stands there.
 // PALETTE concrete #b3a58c, asphalt #4c463f, river #39657f, skin #4c5548 / belly #cfc4a5,
 //        spine #37b6ff core #dff4ff, flame #e8641e / #f59a23 / #ffd94d, olive #5a6136, rubble #8d8578
 import * as THREE from 'three';
@@ -61,6 +65,17 @@ H.printGround(({ g, ppu, X, Z, rnd, washes, torn, drifts }) => {
   torn([[ -13, 6], [11, 6], [14, -7], [4, -12], [-10, -11], [-14, -3]], '#9a917f', 'rgba(60,50,35,0.25)');
   g.strokeStyle = P2.rgba('#4a4234', 0.55); g.lineWidth = 0.07 * ppu;
   for (let k = 0; k < 9; k++) { const a = rnd() * Math.PI * 2, r0 = 2 + rnd() * 3; g.beginPath(); g.moveTo(X(Math.cos(a) * r0), Z(-2 + Math.sin(a) * r0)); g.lineTo(X(Math.cos(a) * (r0 + 3 + rnd() * 4)), Z(-2 + Math.sin(a) * (r0 + 3 + rnd() * 4))); g.stroke(); }
+  // the scorched clearing in front of the monster: a charred fan where the breath keeps landing
+  const scorchBlob = (cx, cz, rx, rz, n) => { const pts = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, rr = 0.78 + rnd() * 0.3; pts.push([cx + Math.cos(a) * rx * rr, cz + Math.sin(a) * rz * rr]); } return pts; };
+  torn(scorchBlob(4.5, 5.0, 7.2, 4.6, 13), 'rgba(56,49,40,0.72)', 'rgba(30,26,20,0.35)');
+  torn(scorchBlob(4.8, 5.4, 4.6, 2.9, 11), 'rgba(41,36,29,0.78)', 'rgba(0,0,0,0)');
+  for (const [fx, fz] of [[9, 9.5], [12.5, 12], [7, 13]]) { g.fillStyle = 'rgba(30,26,21,0.55)'; g.beginPath(); g.ellipse(X(fx), Z(fz), 1.9 * ppu, 1.35 * ppu, 0, 0, 7); g.fill(); }
+  for (let k = 0, n = 42; k < n; k++) {   // a few dim ember flecks in the char
+    const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
+    const ex = 4.6 + Math.cos(a) * rr * 6.4, ez = 5.2 + Math.sin(a) * rr * 4;
+    g.fillStyle = P2.rgba(rnd() < 0.25 ? '#e8641e' : '#7a5a34', 0.12 + rnd() * 0.2);
+    g.beginPath(); g.ellipse(X(ex), Z(ez), (0.08 + rnd() * 0.15) * ppu, (0.05 + rnd() * 0.1) * ppu, rnd() * 3, 0, 7); g.fill();
+  }
   drifts((x, y) => { g.fillStyle = P2.rgba(rnd() < 0.5 ? '#8d8578' : '#c9bda2', 0.5); g.beginPath(); g.ellipse(x, y, 1.8, 1.2, rnd() * 3, 0, 7); g.fill(); });
 });
 
@@ -204,7 +219,7 @@ const burnPos = [-24, -18], burnH = 15;
 }
 
 // rubble piles: at the monster's feet, the collapsed corner, along the avenue
-for (let k = 0; k < 7; k++) popup(...rubble(), { x: between(-9, 10), z: between(-8, 4), yaw: rnd() * 3, scale: between(0.9, 1.5) });
+for (let k = 0; k < 7; k++) { let rx = between(-9, 10), rz = between(-8, 4); if (((rx - 4.5) / 8) ** 2 + ((rz - 5.5) / 5) ** 2 < 1) rz = between(-8, 0); popup(...rubble(), { x: rx, z: rz, yaw: rnd() * 3, scale: between(0.9, 1.5) }); }
 for (let k = 0; k < 4; k++) popup(...rubble(), { x: 27 + between(-5, 5), z: -19 + between(-4, 5), yaw: rnd() * 3, scale: between(1, 1.7) });
 for (let k = 0; k < 4; k++) popup(...rubble(), { x: between(-40, 40), z: between(10, 16), yaw: rnd() * 3, scale: between(0.6, 1) });
 
@@ -281,6 +296,7 @@ for (let k = 0; k < 16; k++) {
   const x = onAve ? between(-34, 36) : (rnd() < 0.5 ? between(-19.5, -14.5) : between(13.5, 18.5));
   const z = onAve ? between(9.6, 16.6) : between(-6, 6);
   if (Math.abs(x) < 6 && z > 8) continue;
+  if (((x - 4.5) / 8.5) ** 2 + ((z - 5.5) / 5.5) ** 2 < 1) continue;   // nobody stands in the scorched clearing
   popup(...personCard, { x, z, yaw: between(-0.7, 0.7) + (z > 12 ? 0 : Math.PI), scale: between(0.85, 1.1) });
 }
 
@@ -296,7 +312,7 @@ const makeExplosion = (s = 1, seed = 500) => {
 };
 const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length(); g.rotation.set(0, Math.atan2(-d.z, d.x), Math.asin(d.y / L)); };
 {
-  const mkMissile = (jetIdx, to, period, off, seed) => {
+  const mkMissile = (jetIdx, to, shots, seed) => {
     const g = new THREE.Group();
     const body = P3.makeCard([[-2.6, -0.3], [1.9, -0.3], [2.9, 0], [1.9, 0.3], [-2.6, 0.3], [-3.1, 0.62], [-3.3, 0], [-3.1, -0.62]], { ...cardOpts(), seed, paint: (P) => { P.fill('#e8e2d2'); P.draw(() => { const { box, g: gg } = P; gg.fillStyle = '#e8641e'; gg.beginPath(); gg.moveTo(box.x0 + box.w * 0.78, box.y0); gg.lineTo(box.x1, (box.y0 + box.y1) / 2); gg.lineTo(box.x0 + box.w * 0.78, box.y1); gg.closePath(); gg.fill(); }); P.innerShade('#8a7c5c', { alpha: 0.3, blurPx: 3 }); } });
     g.add(body);
@@ -306,23 +322,23 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     const start = new THREE.Vector3(0, 26, 0);
     g.position.copy(start); H.scene.add(g);
     const boom = makeExplosion(1.6, seed + 40); boom.position.copy(target);
-    anim.missiles.push({ g, start, to: target, period, off, boom, jet: jetIdx, launched: false });
+    anim.missiles.push({ g, start, to: target, shots, boom, jet: jetIdx, cur: -1 });
   };
-  mkMissile(0, [-4.0, 17.5, -6.9], 6.5, 0, 301);
-  mkMissile(1, [2.2, 21.5, -0.5], 7.5, 2.4, 331);
-  mkMissile(0, [-3.5, 13, 0.6], 8.5, 4.8, 361);
+  mkMissile(0, [-4.0, 17.5, -6.9], [{ t0: 5.3, fly: 1.2, boom: 0.5 }], 301);
+  mkMissile(1, [2.2, 21.5, -0.5], [{ t0: 6.5, fly: 1.2, boom: 0.5 }], 331);
+  mkMissile(0, [-3.5, 13, 0.6], [{ t0: 7.4, fly: 1.1, boom: 0.5 }], 361);
   // tank shells: bright tracers from the two firing tanks
-  const mkShell = (from, to, period, off, seed) => {
+  const mkShell = (from, to, shots, seed) => {
     const g = new THREE.Group();
     const s = P3.makeCard([[0, -0.16], [0.95, -0.1], [1.25, 0], [0.95, 0.1], [0, 0.16]], { ...cardOpts(), seed, paint: (P) => { P.fill('#ffe9a8'); P.innerShade('#e8641e', { alpha: 0.4, blurPx: 2 }); }, glowColor: '#ffc45a', glow: 2.6 });
     g.add(s);
     const start = new THREE.Vector3(...from), target = new THREE.Vector3(...to);
     g.position.copy(start); aimAt(g, start, target); H.scene.add(g);
     const boom = makeExplosion(0.6, seed + 40); boom.position.copy(target);
-    anim.missiles.push({ g, start, to: target, period, off, boom, jet: null, launched: true });
+    anim.missiles.push({ g, start, to: target, shots, boom, jet: null, cur: -1 });
   };
-  mkShell([3.4, 1.4, 11.6], [1.6, 3.5, 1.4], 2.6, 0.3, 601);
-  mkShell([12.6, 1.4, -1.8], [3.5, 10, -6.6], 3.1, 1.4, 641);
+  mkShell([3.4, 1.4, 11.6], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601);
+  mkShell([12.6, 1.4, -1.8], [3.5, 10, -6.6], [{ t0: 6.9, fly: 0.55, boom: 0.35 }, { t0: 8.2, fly: 0.55, boom: 0.35 }], 641);
 }
 
 // ---------- fighter jets circling overhead ----------
@@ -366,7 +382,7 @@ anim.searchlights = [];
 {
   const shardPaint = (P) => { P.fill('#8d8577'); P.marks('speckle', { color: 'rgba(60,55,45,0.35)', alpha: 0.3, size: 0.06 }); P.innerShade('#4c463c', { alpha: 0.35, blurPx: 3 }); };
   const shards = [[[0, 0], [2.6, 0.2], [1.4, 1.5], [0.3, 0.9]], [[0, 0], [1.9, 0.1], [0.9, 2.1]]];
-  place(P3.makeCard(shards[0], { ...cardOpts(), seed: 831, paint: shardPaint }), 1, 12.5, 5.5, 0.7);
+  place(P3.makeCard(shards[0], { ...cardOpts(), seed: 831, paint: shardPaint }), 1, 18.5, 3.0, 0.7);
   place(P3.makeCard(shards[1], { ...cardOpts(), seed: 833, paint: shardPaint }), 1, -14.5, 8.5, -0.4);
   place(P3.makeCard(shards[0], { ...cardOpts(), seed: 835, paint: shardPaint }), 1, 21, 17.5, 2.2);
   place(P3.makeCard(shards[1], { ...cardOpts(), seed: 837, paint: shardPaint }), 1, -25, -9, 1.1);
@@ -388,18 +404,24 @@ if (!flags.TEST) {
     const openK = H.openness ?? 1, standing = openK > 0.97, fx = openK > 0.5;
     if (standing) animT += dt;
     const tt = animT, live = standing;
+    const cyc = tt % 16;   // the four acts: 0-5 quiet, 5-9 volley, 9-13 roar+breath, 13-16 embers
     if (lifeGroup) lifeGroup.visible = fx;
     if (live) life.update(dt, H.target);
     for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
     for (const m of anim.missiles) {
-      if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.launched = false; continue; }
-      const p = ((tt + m.off) % m.period) / m.period, FLY = 0.45, BOOM = 0.62;
-      if (p < FLY) {
-        if (!m.launched) { m.launched = true; if (m.jet != null && anim.jets) { m.start.copy(anim.jets[m.jet].g.position); aimAt(m.g, m.start, m.to); } }
-        m.g.position.lerpVectors(m.start, m.to, p / FLY); m.g.visible = true; if (m.boom) m.boom.visible = false;
+      if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.cur = -1; continue; }
+      let active = false;
+      for (let si = 0; si < m.shots.length; si++) {
+        const sh = m.shots[si], lt = cyc - sh.t0;
+        if (lt < 0 || lt >= sh.fly + sh.boom) continue;
+        active = true;
+        if (lt < sh.fly) {
+          if (m.cur !== si) { m.cur = si; if (m.jet != null && anim.jets) { m.start.copy(anim.jets[m.jet].g.position); aimAt(m.g, m.start, m.to); } }
+          m.g.position.lerpVectors(m.start, m.to, lt / sh.fly); m.g.visible = true; if (m.boom) m.boom.visible = false;
+        } else { m.cur = -1; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (lt - sh.fly) / sh.boom; m.boom.scale.setScalar(0.5 + k * 1.5); } }
+        break;
       }
-      else if (p < BOOM) { m.launched = false; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (p - FLY) / (BOOM - FLY); m.boom.scale.setScalar(0.5 + k * 1.5); } }
-      else { m.launched = false; m.g.visible = false; if (m.boom) m.boom.visible = false; }
+      if (!active) { m.cur = -1; m.g.visible = false; if (m.boom) m.boom.visible = false; }
     }
     for (const j of anim.jets || []) {
       j.g.visible = fx;
@@ -410,16 +432,16 @@ if (!flags.TEST) {
       j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
     }
     for (const s of anim.searchlights || []) { s.g.visible = fx; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
-    for (const gf of anim.groundFires || []) gf.visible = live && (tt % 10) > 2.6 && (tt % 10) < 5.4;
-    anim.flashes.forEach((f, i) => { f.visible = live && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
+    for (const gf of anim.groundFires || []) gf.visible = live && cyc > 10.4 && cyc < 15.6;
+    anim.flashes.forEach((f, i) => { f.visible = live && cyc > 5 && cyc < 9 && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
     anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7), 1); });
-    const cyc = tt % 10, raise = sstep(1.5, 2.5, cyc) - sstep(4.3, 5.3, cyc);
-    const breath = sstep(2.45, 2.85, cyc) * (1 - sstep(4.05, 4.45, cyc));
+    const raise = sstep(9.2, 10.2, cyc) - sstep(12.2, 13.2, cyc);
+    const breath = sstep(10.15, 10.55, cyc) * (1 - sstep(11.9, 12.3, cyc));
     if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
-    if (anim.roar) { const on = cyc > 1.8 && cyc < 4.4; anim.roar.visible = on; if (on) anim.roar.scale.setScalar(0.95 + 0.5 * Math.min(1, (cyc - 1.8) / 0.25)); }
+    if (anim.roar) { const on = cyc > 9.5 && cyc < 12.1; anim.roar.visible = on; if (on) anim.roar.scale.setScalar(0.95 + 0.5 * Math.min(1, (cyc - 9.5) / 0.25)); }
     monster.position.y = Math.sin(tt * 0.9) * 0.12;
-    if (anim.beam) { const on = cyc > 2.5 && cyc < 4.3; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 2.5) / 0.3) * (1 - sstep(4.0, 4.3, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
+    if (anim.beam) { const on = cyc > 10.2 && cyc < 12.2; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 10.2) / 0.3) * (1 - sstep(11.9, 12.2, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
   H.onRestart(() => life.reset(H.target));
 }
