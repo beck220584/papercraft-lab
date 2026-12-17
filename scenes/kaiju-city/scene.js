@@ -17,7 +17,7 @@ const C = {
   glass: '#5d7d8c', lit: '#ffd98a', olive: '#5a6136', oliveDark: '#454b2a', rubble: '#8d8578', ink: '#2e2a24',
 };
 const PORTRAIT = typeof window !== 'undefined' && window.innerWidth < window.innerHeight;
-const H = createHarness({ ground: C.concrete, view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 158 : 96, target: [0, PORTRAIT ? 9 : 7, PORTRAIT ? 1 : -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });
+const H = createHarness({ ground: C.concrete, mood: 'night', view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 158 : 96, target: [0, PORTRAIT ? 9 : 7, PORTRAIT ? 1 : -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });
 const { flags } = H;
 const D = P2.draw2;
 let rnd = P2.rng(4242);
@@ -75,10 +75,10 @@ const skinPaint = (base = C.skin, belly = false) => (P) => {
 const towerPaint = (base, seed, { broken = false } = {}) => (P) => {
   const r = P2.rng(seed);
   P.fill(base);
-  P.draw(() => { const { box, g } = P; const cw = box.w / Math.max(3, Math.round(box.w / 0.85)), ch = box.h / Math.max(4, Math.round(box.h / 1.15));
+  P.draw(() => { const { box, g } = P; const cw = box.w / Math.max(3, Math.round(box.w / 1.35)), ch = box.h / Math.max(4, Math.round(box.h / 1.7));
     for (let y = box.y0 + ch * 0.6; y < box.y1 - ch * 0.4; y += ch) for (let x = box.x0 + cw * 0.5; x < box.x1 - cw * 0.4; x += cw) {
-      const t = r(); g.fillStyle = t < 0.3 ? P2.rgba(C.lit, 0.95) : t < 0.62 ? P2.rgba(C.glass, 0.9) : P2.rgba('#3c4147', 0.9);
-      g.fillRect(x, y, cw * 0.55, ch * 0.52);
+      const t = r(); g.fillStyle = t < 0.42 ? P2.rgba(C.lit, 0.95) : t < 0.68 ? P2.rgba(C.glass, 0.9) : P2.rgba('#3c4147', 0.9);
+      g.fillRect(x, y, cw * 0.62, ch * 0.58);
     }
     if (broken) { g.fillStyle = P2.rgba('#33302b', 0.85); g.beginPath(); g.moveTo(box.x0 - 1, box.y1); g.lineTo(box.x0 + box.w * 0.3, box.y1 - box.h * 0.1); g.lineTo(box.x0 + box.w * 0.52, box.y1 - box.h * 0.02); g.lineTo(box.x0 + box.w * 0.78, box.y1 - box.h * 0.13); g.lineTo(box.x1 + 1, box.y1); g.closePath(); g.fill(); }
   });
@@ -123,7 +123,7 @@ const monster = new THREE.Group();
   };
   const headNode = add(block(5.0, 5.4, 3.4, headPaints, 61), 0, 19.2, 1.3);
   const jawPaint = (P) => { P.fill(C.skinDark); P.draw(() => { const { box, g } = P; g.fillStyle = '#a04a3a'; g.fillRect(box.x0 + 2, box.y0 + 2, box.w - 4, box.h - 4); g.fillStyle = '#e9e2cf'; const n = 6; for (let i = 0; i < n; i++) { const x = box.x0 + box.w * (0.12 + i * 0.13); g.beginPath(); g.moveTo(x, box.y1); g.lineTo(x + box.w * 0.05, box.y1); g.lineTo(x + box.w * 0.025, box.y1 - box.h * 0.3); g.closePath(); g.fill(); } }); };
-  const jaw = add(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63), 0, 18.6, 1.8); jaw.rotation.x = 0.55;
+  const jaw = add(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63), 0, 18.6, 1.8); jaw.rotation.x = 0.25;
   anim.head = headNode; anim.jaw = jaw;
   // fire breath: crossed flame cards in front of the mouth, grown/flickered by the step hook
   {
@@ -156,7 +156,7 @@ const monster = new THREE.Group();
   // ROAAAR!! burst riding above the head
   const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
   const roar = P3.makeCard(burst, { ...cardOpts(), seed: 99, paint: (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.52}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.09; g.strokeStyle = '#221d16'; g.strokeText('ROAAAR!!', 0, 0); g.fillStyle = '#c8352a'; g.fillText('ROAAAR!!', 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.25, blurPx: 5 }); } });
-  roar.position.set(2.2, 23.2, 1.6); roar.rotation.z = -0.1; monster.add(roar);
+  roar.position.set(2.2, 23.2, 1.6); roar.rotation.z = -0.1; monster.add(roar); anim.roar = roar; roar.visible = false;
 }
 place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
 H.spots.kaiju = [0, -3, 10, 36];
@@ -164,9 +164,9 @@ H.spots.kaiju = [0, -3, 10, 36];
 // ---------- towers ----------
 const tower = (x, z, h, base, seed, o = {}) => {
   const paints = { wall: towerPaint(base, seed, o), roof: roofPaint(base) };
-  const node = block(o.w || 7, o.d || 7, h, paints, seed);
+  const node = block(o.w || 8.2, o.d || 8.2, h * 1.12, paints, seed);
   const g = new THREE.Group(); g.add(node); if (o.lean) { node.rotation.z = o.lean; node.position.y = -h * Math.abs(o.lean) * 0.4; }
-  place(g, h, x, z, o.yaw || 0);
+  place(g, h * 1.12, x, z, o.yaw || 0);
   return g;
 };
 tower(-32, -22, 14, C.towerA, 101); tower(-13, -24, 11, C.towerB, 103); tower(8, -25, 16, C.towerA, 105);
@@ -180,7 +180,7 @@ H.spots.city = [27, -19, 0, 22];
 const burnPos = [-24, -18], burnH = 15;
 {
   const tg = new THREE.Group();
-  tg.add(block(7, 7, burnH, { wall: towerPaint(C.towerA, 131, { broken: true }), roof: roofPaint(C.towerA) }, 131));
+  tg.add(block(8.2, 8.2, burnH, { wall: towerPaint(C.towerA, 131, { broken: true }), roof: roofPaint(C.towerA) }, 131));
   const flamePts = (w, h) => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push([-Math.sin(t * Math.PI) * w * (1 - t * 0.55) - w * 0.12 * Math.sin(t * 9), t * h]); } for (let i = 10; i >= 0; i--) { const t = i / 10; p.push([Math.sin(t * Math.PI) * w * (1 - t * 0.55) * 0.8, t * h]); } return p; };
   const flame = (w, h, col) => P3.makeCard(flamePts(w, h), { ...cardOpts(), seed: 141 + Math.round(w * 10), paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.35, blurPx: 4 }); } });
   for (const [fx, fz, s] of [[-1.6, 0.4, 1], [1.4, -0.8, 0.8], [0.2, 1.6, 0.65]]) {
@@ -239,7 +239,7 @@ for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16,
     const g = block(1.8, 3.4, 0.62, { wall: carPaint(carCols[ci]), roof: carPaint(carCols[ci]) }, 230 + ci);
     g.rotation.y = lane > 0 ? Math.PI / 2 : -Math.PI / 2;
     g.position.set(x0, 0, lane > 0 ? 11.3 : 14.9);
-    H.scene.add(g); anim.cars.push({ g, v: speed * lane });
+    H.scene.add(g); anim.cars.push({ g, v: speed * lane, x0 });
   };
   mkCar(0, 1, 4.2, -30); mkCar(1, 1, 3.4, 8); mkCar(3, 1, 5.0, -44); mkCar(2, -1, 3.8, 20); mkCar(4, -1, 4.6, -12);
 }
@@ -277,9 +277,9 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     const boom = makeExplosion(1.6, seed + 40); boom.position.copy(target);
     anim.missiles.push({ g, start, to: target, period, off, boom, jet: jetIdx, launched: false });
   };
-  mkMissile(0, [2.2, 16, 0.8], 6.5, 0, 301);
-  mkMissile(1, [2.6, 21.3, 0.2], 7.5, 2.4, 331);
-  mkMissile(0, [2.0, 8.5, 1.0], 8.5, 4.8, 361);
+  mkMissile(0, [-4.0, 17.5, -6.9], 6.5, 0, 301);
+  mkMissile(1, [2.2, 21.5, -0.5], 7.5, 2.4, 331);
+  mkMissile(0, [-3.5, 13, 0.6], 8.5, 4.8, 361);
   // tank shells: bright tracers from the two firing tanks
   const mkShell = (from, to, period, off, seed) => {
     const g = new THREE.Group();
@@ -291,7 +291,7 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     anim.missiles.push({ g, start, to: target, period, off, boom, jet: null, launched: true });
   };
   mkShell([3.4, 1.4, 11.6], [1.6, 3.5, 1.4], 2.6, 0.3, 601);
-  mkShell([12.6, 1.4, -1.8], [3.2, 9.5, 0.6], 3.1, 1.4, 641);
+  mkShell([12.6, 1.4, -1.8], [3.5, 10, -6.6], 3.1, 1.4, 641);
 }
 
 // ---------- fighter jets circling overhead ----------
@@ -306,9 +306,29 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     g.scale.setScalar(1.15); H.scene.add(g); return g;
   };
   anim.jets = [
-    { g: mkJet(701), r: 27, h: 27, speed: 0.22, dir: 1, phase: 0 },
-    { g: mkJet(721), r: 33, h: 31, speed: 0.16, dir: -1, phase: 2.5 },
+    { g: mkJet(701), r: 25, h: 30, speed: 0.22, dir: 1, phase: 0 },
+    { g: mkJet(721), r: 29, h: 34, speed: 0.16, dir: -1, phase: 2.5 },
   ];
+}
+
+// ---------- searchlights: beams from rooftops and the street, aimed at the monster ----------
+anim.searchlights = [];
+{
+  const beamOf = (from, to, seed) => {
+    const g = new THREE.Group();
+    const S = new THREE.Vector3(...from), T = new THREE.Vector3(...to), L = S.distanceTo(T);
+    const mk = (wid, sd) => P3.makeCard([[0, -0.35], [L * 0.96, -wid], [L, 0], [L * 0.96, wid], [0, 0.35]], { ...cardOpts(), seed: sd, paint: (P) => { P.gradient('rgba(255,246,205,0.5)', 'rgba(255,246,205,0.05)', 0.06); } });
+    g.add(mk(1.7, seed));
+    const hw = new THREE.Group(); hw.rotation.z = Math.PI / 2; hw.add(mk(1.7, seed + 1)); g.add(hw);
+    const dot = P3.makeCard(P2.shape.mound(P2.rng(seed + 5), { w: 1.15, h: 1.15, lobes: 8, depth: 0.4 }), { ...cardOpts(), seed: seed + 6, paint: (P) => { P.fill('#fff3c4'); }, glowColor: '#ffeeb0', glow: 3 });
+    dot.position.set(0, -0.6, 0); g.add(dot);
+    g.position.copy(S); aimAt(g, S, T); H.scene.add(g);
+    H.lamp(from[0], from[1], from[2], 1.6, 16);
+    anim.searchlights.push({ g, y: g.rotation.y, z: g.rotation.z, ph: seed * 0.37 });
+  };
+  beamOf([-32, 16.4, -22], [0, 14, -3], 901);
+  beamOf([38, 17.5, -24], [0, 18, -3], 921);
+  beamOf([15, 0.8, 17], [0, 12, -3], 941);
 }
 
 // ---------- falling silhouettes + extra rubble (review notes: more drama, fewer empty spots) ----------
@@ -338,11 +358,14 @@ if (!flags.TEST) {
   life.cloudShadows({ count: 3 });
   life.reset(H.target);
   const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  const GATE = 3.4;   // nothing moves until the paper world has finished unfolding
   H.onStep((t, dt) => {
-    life.update(dt, H.target);
-    for (const c of anim.cars) { c.g.position.x += c.v * dt; if (c.g.position.x > 50) c.g.position.x = -50; if (c.g.position.x < -50) c.g.position.x = 50; }
+    const tt = Math.max(0, t - GATE), live = t > GATE;
+    if (live) life.update(dt, H.target);
+    for (const c of anim.cars) { const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
     for (const m of anim.missiles) {
-      const p = ((t + m.off) % m.period) / m.period, FLY = 0.45, BOOM = 0.62;
+      if (!live) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.launched = false; continue; }
+      const p = ((tt + m.off) % m.period) / m.period, FLY = 0.45, BOOM = 0.62;
       if (p < FLY) {
         if (!m.launched) { m.launched = true; if (m.jet != null && anim.jets) { m.start.copy(anim.jets[m.jet].g.position); aimAt(m.g, m.start, m.to); } }
         m.g.position.lerpVectors(m.start, m.to, p / FLY); m.g.visible = true; if (m.boom) m.boom.visible = false;
@@ -350,21 +373,23 @@ if (!flags.TEST) {
       else if (p < BOOM) { m.launched = false; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (p - FLY) / (BOOM - FLY); m.boom.scale.setScalar(0.5 + k * 1.5); } }
       else { m.launched = false; m.g.visible = false; if (m.boom) m.boom.visible = false; }
     }
-    for (const f of anim.fallers || []) { const p = ((t + f.off) % f.period) / f.period; f.c.position.set(f.x + Math.sin(t * 2.1 + f.off) * 0.3, f.y - p * 7.5, f.z); f.c.rotation.z = Math.sin(t * 3 + f.off) * 0.5; f.c.rotation.y = Math.sin(t * 0.7 + f.off) * 0.6; }
+    for (const f of anim.fallers || []) { const p = ((tt + f.off) % f.period) / f.period; f.c.position.set(f.x + Math.sin(tt * 2.1 + f.off) * 0.3, f.y - p * 7.5, f.z); f.c.rotation.z = Math.sin(tt * 3 + f.off) * 0.5; f.c.rotation.y = Math.sin(tt * 0.7 + f.off) * 0.6; }
     for (const j of anim.jets || []) {
-      const a = j.phase + t * j.speed * j.dir;
+      const a = j.phase + tt * j.speed * j.dir;
       const px = Math.cos(a) * j.r, pz = -6 + Math.sin(a) * j.r * 0.72;
       const hx = -Math.sin(a) * j.dir, hz = Math.cos(a) * 0.72 * j.dir;
-      j.g.position.set(px, j.h + Math.sin(t * 0.7 + j.phase) * 0.8, pz);
+      j.g.position.set(px, j.h + Math.sin(tt * 0.7 + j.phase) * 0.8, pz);
       j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
     }
-    anim.flashes.forEach((f, i) => { f.visible = ((t * 0.9 + i * 0.47) % 1) < 0.14; });
-    anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(t * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(t * 11 + i * 1.7), 1); });
-    const cyc = t % 10, raise = sstep(1.5, 2.5, cyc) - sstep(4.3, 5.3, cyc);
+    for (const s of anim.searchlights || []) { s.g.rotation.y = s.y + Math.sin(tt * 0.45 + s.ph) * 0.05; s.g.rotation.z = s.z + Math.cos(tt * 0.37 + s.ph) * 0.035; }
+    anim.flashes.forEach((f, i) => { f.visible = live && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
+    anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7), 1); });
+    const cyc = tt % 10, raise = sstep(1.5, 2.5, cyc) - sstep(4.3, 5.3, cyc);
     if (anim.head) anim.head.rotation.x = -0.38 * raise;
-    if (anim.jaw) anim.jaw.rotation.x = 0.55 + 0.4 * raise;
-    monster.position.y = Math.sin(t * 0.9) * 0.12;
-    if (anim.beam) { const on = cyc > 2.5 && cyc < 4.3; anim.beam.visible = on; if (on) { const grow = Math.min(1, (cyc - 2.5) / 0.3) * (1 - sstep(4.0, 4.3, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(t * 31), 0.9 + 0.15 * Math.cos(t * 27), Math.max(0.05, grow)); } }
+    if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
+    if (anim.roar) { const on = cyc > 1.8 && cyc < 4.4; anim.roar.visible = on; if (on) anim.roar.scale.setScalar(0.7 + 0.3 * Math.min(1, (cyc - 1.8) / 0.25)); }
+    monster.position.y = Math.sin(tt * 0.9) * 0.12;
+    if (anim.beam) { const on = cyc > 2.5 && cyc < 4.3; anim.beam.visible = on; if (on) { const grow = Math.min(1, (cyc - 2.5) / 0.3) * (1 - sstep(4.0, 4.3, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
   H.onRestart(() => life.reset(H.target));
 }
