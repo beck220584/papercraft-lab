@@ -595,15 +595,22 @@ export function createHarness({ bounds = { x0: -64, x1: 64, z0: -62, z1: 38 }, g
     H.fold = fold; H.setOpen = setOpen;
     // camera: looking down into the world (40-55 deg), long lens, gentle drift; drag to look around
     let drag = null;
-    renderer.domElement.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; sound.unlock(); });
+    // local patch (papercraft-lab): two-finger pinch and mouse-wheel zoom via view.dist; single-pointer behaviour unchanged
+    const pointers = new Map(); let pinchD = 0;
+    renderer.domElement.addEventListener('pointerdown', (e) => { pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinchD = Math.hypot(a.x - b.x, a.y - b.y); drag = null; } else drag = { x: e.clientX, y: e.clientY, moved: 0 }; sound.unlock(); });
     addEventListener('keydown', () => sound.unlock());     // a player on the keys alone hears it too
     addEventListener('pointermove', (e) => {
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinchD > 0 && d > 0) view.dist = THREE.MathUtils.clamp(view.dist * pinchD / d, 24, 100); pinchD = d; return; }
       if (!drag || H.cameraController) return;
       drag.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
       view.tyaw = THREE.MathUtils.clamp(view.tyaw - e.movementX * 0.15, -12, 12);      // the world is filled where the camera
       view.tpitch = THREE.MathUtils.clamp(view.tpitch + e.movementY * 0.12, 40, 55);  // looks; never so low the far edge shows
     });
-    addEventListener('pointerup', () => { if (drag && drag.moved < 6 && autoOpen && !H.cameraController) setOpen(!up); drag = null; });
+    const endPointer = (e) => { const wasTap = drag && drag.moved < 6; pointers.delete(e.pointerId); if (pointers.size < 2) pinchD = 0; if (pointers.size === 0) { if (wasTap && autoOpen && !H.cameraController) setOpen(!up); drag = null; } };
+    addEventListener('pointerup', endPointer);
+    addEventListener('pointercancel', endPointer);
+    renderer.domElement.addEventListener('wheel', (e) => { e.preventDefault(); view.dist = THREE.MathUtils.clamp(view.dist * (1 + Math.sign(e.deltaY) * 0.08), 24, 100); }, { passive: false });
 
     // walking (?walk): WASD / arrows move the hero over the walk field; the camera follows and refits the shadow map.
     // Movement as the source game moves its player: velocity approaches the wanted one at a constant rate (a snappy

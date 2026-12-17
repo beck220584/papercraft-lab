@@ -10,7 +10,7 @@ scenes/
   harbour/          港邊小鎮（燈塔、碼頭房子、帆船）
     index.html      場景本體（點開即玩）
     scene.js        這個世界的場景程式
-    harness.js      Papercraft 模板骨架（共用，不改）
+    harness.js      Papercraft 模板骨架（共用；本地加了雙指縮放修補）
     lib/            Papercraft 函式庫 + three.js 本地副本
     examples/       房子摺疊構造（共用）
 ```
