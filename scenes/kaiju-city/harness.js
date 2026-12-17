@@ -593,6 +593,7 @@ export function createHarness({ bounds = { x0: -64, x1: 64, z0: -62, z1: 38 }, g
       }
     }
     H.fold = fold; H.setOpen = setOpen;
+    H.openness = 0;   // local patch (papercraft-lab): mean hinge openness 0..1, updated every step so scenes can react to folding
     // camera: looking down into the world (40-55 deg), long lens, gentle drift; drag to look around
     let drag = null;
     // local patch (papercraft-lab): two-finger pinch and mouse-wheel zoom via view.dist; single-pointer behaviour unchanged
@@ -808,10 +809,13 @@ export function createHarness({ bounds = { x0: -64, x1: 64, z0: -62, z1: 38 }, g
     const camCtx = { camera, target, post, lights, fitShadow, view, frame, shadowAt, setFocus: (x, y, z) => post.focus.set(x, y, z) };
     function step(dt) {
       time += dt;
+      let openSum = 0;
       for (const h of hinges) {
         h.update(dt);
+        openSum += h.p;
         h.sway = h.swayAmp ? windSway(time, h.x, h.z, { amp: 1.6 * h.swayAmp, heroHeight }) : 0; // about the fold line
       }
+      H.openness = hinges.length ? openSum / hinges.length : 1;
       if (hero) {
         hero.pivot.rotation.y = Math.sin(time * 0.7) * 0.05;
         // until he first moves the hero rides whatever is under him (a quay, a terrace) as the world rises: a hero who

@@ -127,10 +127,10 @@ const monster = new THREE.Group();
   anim.head = headNode; anim.jaw = jaw;
   // fire breath: crossed flame cards in front of the mouth, grown/flickered by the step hook
   {
-    const beamPts = (len, wid) => [[0, -wid], [len * 0.55, -wid * 0.72], [len, 0], [len * 0.55, wid * 0.72], [0, wid]];
+    const beamPts = (len, wid) => [[0, -wid * 0.28], [len * 0.62, -wid * 0.62], [len * 0.97, -wid], [len, 0], [len * 0.97, wid], [len * 0.62, wid * 0.62], [0, wid * 0.28]];
     const beamCard = (len, wid, col, seed) => P3.makeCard(beamPts(len, wid), { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.3, blurPx: 4 }); } });
     const beam = new THREE.Group();
-    for (const [len, wid, col, sd] of [[15, 1.7, '#e8641e', 401], [11.5, 1.2, '#f59a23', 403], [8, 0.72, '#ffe9a8', 405]]) {
+    for (const [len, wid, col, sd] of [[23, 2.6, '#e8641e', 401], [19, 1.9, '#f59a23', 403], [14, 1.2, '#ffe9a8', 405]]) {
       const a = beamCard(len, wid, col, sd); a.rotation.y = -Math.PI / 2; beam.add(a);
       const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1); b.rotation.y = -Math.PI / 2; wrap.add(b); beam.add(wrap);
     }
@@ -207,6 +207,30 @@ const burnPos = [-24, -18], burnH = 15;
 for (let k = 0; k < 7; k++) popup(...rubble(), { x: between(-9, 10), z: between(-8, 4), yaw: rnd() * 3, scale: between(0.9, 1.5) });
 for (let k = 0; k < 4; k++) popup(...rubble(), { x: 27 + between(-5, 5), z: -19 + between(-4, 5), yaw: rnd() * 3, scale: between(1, 1.7) });
 for (let k = 0; k < 4; k++) popup(...rubble(), { x: between(-40, 40), z: between(10, 16), yaw: rnd() * 3, scale: between(0.6, 1) });
+
+// ---------- flame clusters: more buildings burning, plus the fires where the breath lands ----------
+const flameCluster = (s = 1, seed = 900) => {
+  const g = new THREE.Group();
+  const flamePts = (w, h) => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push([-Math.sin(t * Math.PI) * w * (1 - t * 0.55) - w * 0.12 * Math.sin(t * 9), t * h]); } for (let i = 10; i >= 0; i--) { const t = i / 10; p.push([Math.sin(t * Math.PI) * w * (1 - t * 0.55) * 0.8, t * h]); } return p; };
+  const flame = (w, h, col) => P3.makeCard(flamePts(w, h), { ...cardOpts(), seed: seed + Math.round(w * 10), paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.35, blurPx: 4 }); } });
+  for (const [fx, fz, fs] of [[-1.1, 0.2, 1], [1.0, -0.5, 0.75], [0.1, 1.0, 0.6]]) {
+    const a = flame(1.6 * fs * s, 3.3 * fs * s, '#e8641e'); a.position.set(fx * s, 0, fz * s); g.add(a); anim.flames.push(a);
+    const b = flame(1.0 * fs * s, 2.2 * fs * s, '#f59a23'); b.position.set(fx * s, 0.05, fz * s + 0.12); g.add(b); anim.flames.push(b);
+    const c = flame(1.6 * fs * s, 3.3 * fs * s, '#e8641e'); c.position.set(fx * s, 0, fz * s); c.rotation.y = Math.PI / 2; g.add(c); anim.flames.push(c);
+  }
+  return g;
+};
+const onRoof = (node, roofY) => { const w = new THREE.Group(); node.position.y = roofY; w.add(node); return w; };
+place(onRoof(flameCluster(1.05, 910), 17.9), 22.3, 8, -25, 0.3); H.lamp(8, 19, -25, 1.3, 15);
+place(onRoof(flameCluster(0.9, 930), 14.6), 18.4, 36, -4, 1.2); H.lamp(36, 16, -4, 1.3, 15);
+place(onRoof(flameCluster(0.7, 950), 12.3), 15.3, -13, -24, 0.8); H.lamp(-13, 13.5, -24, 1.1, 13);
+anim.groundFires = [];
+for (const [gx, gz, gs] of [[9, 9.5, 0.95], [12.5, 12, 0.8], [7, 13, 0.7]]) {
+  const node = flameCluster(gs, 970 + gx);
+  node.visible = false;
+  place(node, 3.4 * gs, gx, gz, gx);
+  anim.groundFires.push(node);
+}
 
 // ---------- tanks, cars, people ----------
 const olivePaint = (P) => { P.fill(C.olive); P.marks('stripe', { color: P2.rgba(C.oliveDark, 0.6), alpha: 0.4, size: 0.09 }); P.innerShade('#232a12', { alpha: 0.4, blurPx: 4 }); };
@@ -326,7 +350,7 @@ anim.searchlights = [];
     const S = new THREE.Vector3(...from), T = new THREE.Vector3(...to), L = S.distanceTo(T);
     const mk = (wid, sd) => P3.makeCard([[0, -0.35], [L * 0.96, -wid], [L, 0], [L * 0.96, wid], [0, 0.35]], { ...cardOpts(), seed: sd, paint: (P) => { P.gradient('rgba(255,246,205,0.5)', 'rgba(255,246,205,0.05)', 0.06); } });
     g.add(mk(1.7, seed));
-    const hw = new THREE.Group(); hw.rotation.z = Math.PI / 2; hw.add(mk(1.7, seed + 1)); g.add(hw);
+    const hw = new THREE.Group(); hw.rotation.x = Math.PI / 2; hw.add(mk(1.7, seed + 1)); g.add(hw);
     const dot = P3.makeCard(P2.shape.mound(P2.rng(seed + 5), { w: 1.15, h: 1.15, lobes: 8, depth: 0.4 }), { ...cardOpts(), seed: seed + 6, paint: (P) => { P.fill('#fff3c4'); }, glowColor: '#ffeeb0', glow: 3 });
     dot.position.set(0, -0.6, 0); g.add(dot);
     g.position.copy(S); aimAt(g, S, T); H.scene.add(g);
@@ -354,17 +378,21 @@ H.lamp(7, 4, 9, 1.25, 22);
 // ---------- life: smoke from the burning tower, dust at the feet ----------
 if (!flags.TEST) {
   const life = createLife({ scene: H.scene, camera: H.camera, heroHeight: H.heroHeight, seed: 12, wind: [0.9, 0.25] });
-  life.puffs({ at: [[burnPos[0], burnH + 0.6, burnPos[1]]], perEmitter: 5, life: 5.5, rise: 0.55, size: [0.7, 1.6], colors: ['#6a6258', '#7d766a', '#57524a'] });
+  life.puffs({ at: [[burnPos[0], burnH + 0.6, burnPos[1]], [8, 18.6, -25]], perEmitter: 5, life: 5.5, rise: 0.55, size: [0.7, 1.6], colors: ['#6a6258', '#7d766a', '#57524a'] });
   life.cloudShadows({ count: 3 });
   life.reset(H.target);
+  const lifeGroup = H.scene.getObjectByName('life');
   const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
-  const GATE = 3.4;   // nothing moves until the paper world has finished unfolding
+  let animT = 0;   // animation clock: only advances while the paper world is fully standing
   H.onStep((t, dt) => {
-    const tt = Math.max(0, t - GATE), live = t > GATE;
+    const openK = H.openness ?? 1, standing = openK > 0.97, fx = openK > 0.5;
+    if (standing) animT += dt;
+    const tt = animT, live = standing;
+    if (lifeGroup) lifeGroup.visible = fx;
     if (live) life.update(dt, H.target);
-    for (const c of anim.cars) { const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
+    for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
     for (const m of anim.missiles) {
-      if (!live) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.launched = false; continue; }
+      if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.launched = false; continue; }
       const p = ((tt + m.off) % m.period) / m.period, FLY = 0.45, BOOM = 0.62;
       if (p < FLY) {
         if (!m.launched) { m.launched = true; if (m.jet != null && anim.jets) { m.start.copy(anim.jets[m.jet].g.position); aimAt(m.g, m.start, m.to); } }
@@ -374,13 +402,15 @@ if (!flags.TEST) {
       else { m.launched = false; m.g.visible = false; if (m.boom) m.boom.visible = false; }
     }
     for (const j of anim.jets || []) {
+      j.g.visible = fx;
       const a = j.phase + tt * j.speed * j.dir;
       const px = Math.cos(a) * j.r, pz = -6 + Math.sin(a) * j.r * 0.72;
       const hx = -Math.sin(a) * j.dir, hz = Math.cos(a) * 0.72 * j.dir;
       j.g.position.set(px, j.h + Math.sin(tt * 0.7 + j.phase) * 0.8, pz);
       j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
     }
-    for (const s of anim.searchlights || []) { s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
+    for (const s of anim.searchlights || []) { s.g.visible = fx; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
+    for (const gf of anim.groundFires || []) gf.visible = live && (tt % 10) > 2.6 && (tt % 10) < 5.4;
     anim.flashes.forEach((f, i) => { f.visible = live && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
     anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7), 1); });
     const cyc = tt % 10, raise = sstep(1.5, 2.5, cyc) - sstep(4.3, 5.3, cyc);
@@ -389,7 +419,7 @@ if (!flags.TEST) {
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
     if (anim.roar) { const on = cyc > 1.8 && cyc < 4.4; anim.roar.visible = on; if (on) anim.roar.scale.setScalar(0.95 + 0.5 * Math.min(1, (cyc - 1.8) / 0.25)); }
     monster.position.y = Math.sin(tt * 0.9) * 0.12;
-    if (anim.beam) { const on = cyc > 2.5 && cyc < 4.3; anim.beam.visible = on; if (on) { const grow = Math.min(1, (cyc - 2.5) / 0.3) * (1 - sstep(4.0, 4.3, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
+    if (anim.beam) { const on = cyc > 2.5 && cyc < 4.3; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 2.5) / 0.3) * (1 - sstep(4.0, 4.3, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
   H.onRestart(() => life.reset(H.target));
 }
