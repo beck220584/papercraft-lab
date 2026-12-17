@@ -17,7 +17,7 @@ const C = {
   glass: '#5d7d8c', lit: '#ffd98a', olive: '#5a6136', oliveDark: '#454b2a', rubble: '#8d8578', ink: '#2e2a24',
 };
 const PORTRAIT = typeof window !== 'undefined' && window.innerWidth < window.innerHeight;
-const H = createHarness({ ground: C.concrete, mood: 'night', view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 158 : 96, target: [0, PORTRAIT ? 9 : 7, PORTRAIT ? 1 : -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });
+const H = createHarness({ ground: C.concrete, mood: 'night', lens: { taps: 24 }, light: { mapSize: 2048 }, view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 158 : 96, target: [0, PORTRAIT ? 9 : 7, PORTRAIT ? 1 : -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });
 const { flags } = H;
 const D = P2.draw2;
 let rnd = P2.rng(4242);
