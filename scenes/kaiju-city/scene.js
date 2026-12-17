@@ -21,7 +21,7 @@ const C = {
   glass: '#5d7d8c', lit: '#ffd98a', olive: '#5a6136', oliveDark: '#454b2a', rubble: '#8d8578', ink: '#2e2a24',
 };
 const PORTRAIT = typeof window !== 'undefined' && window.innerWidth < window.innerHeight;
-const H = createHarness({ ground: C.concrete, mood: 'night', lens: { taps: 24 }, light: { mapSize: 2048 }, view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 158 : 96, target: [0, PORTRAIT ? 9 : 7, PORTRAIT ? 1 : -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });
+const H = createHarness({ ground: C.concrete, mood: 'night', lens: { taps: 24 }, light: { mapSize: 2048 }, view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 106 : 96, target: [0, PORTRAIT ? 8 : 7, PORTRAIT ? -2 : -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });   // portrait dist/target fixed per Claude's review prototype
 const { flags } = H;
 const D = P2.draw2;
 let rnd = P2.rng(4242);
@@ -67,9 +67,10 @@ H.printGround(({ g, ppu, X, Z, rnd, washes, torn, drifts }) => {
   for (let k = 0; k < 9; k++) { const a = rnd() * Math.PI * 2, r0 = 2 + rnd() * 3; g.beginPath(); g.moveTo(X(Math.cos(a) * r0), Z(-2 + Math.sin(a) * r0)); g.lineTo(X(Math.cos(a) * (r0 + 3 + rnd() * 4)), Z(-2 + Math.sin(a) * (r0 + 3 + rnd() * 4))); g.stroke(); }
   // the scorched clearing in front of the monster: a charred fan where the breath keeps landing
   const scorchBlob = (cx, cz, rx, rz, n) => { const pts = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, rr = 0.78 + rnd() * 0.3; pts.push([cx + Math.cos(a) * rx * rr, cz + Math.sin(a) * rz * rr]); } return pts; };
-  torn(scorchBlob(4.5, 5.0, 7.2, 4.6, 13), 'rgba(56,49,40,0.72)', 'rgba(30,26,20,0.35)');
-  torn(scorchBlob(4.8, 5.4, 4.6, 2.9, 11), 'rgba(41,36,29,0.78)', 'rgba(0,0,0,0)');
-  for (const [fx, fz] of [[9, 9.5], [12.5, 12], [7, 13]]) { g.fillStyle = 'rgba(30,26,21,0.55)'; g.beginPath(); g.ellipse(X(fx), Z(fz), 1.9 * ppu, 1.35 * ppu, 0, 0, 7); g.fill(); }
+  torn(scorchBlob(7.0, 8.6, 6.8, 4.4, 15), 'rgba(56,49,40,0.5)', 'rgba(30,26,20,0.3)');
+  torn(scorchBlob(7.4, 9.2, 4.2, 2.7, 13), 'rgba(41,36,29,0.55)', 'rgba(0,0,0,0)');
+  torn(scorchBlob(10.8, 7.2, 3.4, 2.2, 11), 'rgba(56,49,40,0.38)', 'rgba(0,0,0,0)');
+  for (const [fx, fz] of [[9, 9.5], [13, 10.8], [6.5, 12.6]]) { g.fillStyle = 'rgba(30,26,21,0.55)'; g.beginPath(); g.ellipse(X(fx), Z(fz), 1.9 * ppu, 1.35 * ppu, 0, 0, 7); g.fill(); }
   for (let k = 0, n = 42; k < n; k++) {   // a few dim ember flecks in the char
     const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
     const ex = 4.6 + Math.cos(a) * rr * 6.4, ez = 5.2 + Math.sin(a) * rr * 4;
@@ -96,6 +97,7 @@ const towerPaint = (base, seed, { broken = false } = {}) => (P) => {
       g.fillRect(x, y, cw * 0.62, ch * 0.58);
     }
     if (broken) { g.fillStyle = P2.rgba('#33302b', 0.85); g.beginPath(); g.moveTo(box.x0 - 1, box.y1); g.lineTo(box.x0 + box.w * 0.3, box.y1 - box.h * 0.1); g.lineTo(box.x0 + box.w * 0.52, box.y1 - box.h * 0.02); g.lineTo(box.x0 + box.w * 0.78, box.y1 - box.h * 0.13); g.lineTo(box.x1 + 1, box.y1); g.closePath(); g.fill(); }
+    g.fillStyle = P2.rgba(P2.shade(base, -0.3), 0.9); g.fillRect(box.x0 - 1, box.y1 - box.h * 0.05, box.w + 2, box.h * 0.05);   // roofline band: crossed-card towers have no top face
   });
   P.innerShade(P2.shade(base, -0.5), { alpha: 0.35, blurPx: 6 });
 };
@@ -104,7 +106,7 @@ const rubblePaint = (P) => { P.gradient(P2.shade(C.rubble, 0.1), P2.shade(C.rubb
 const rubble = () => [P2.roughen(mound(between(3, 5), between(1.4, 2.4), 5, 0.12), rnd), rubblePaint];
 
 // ---------- the monster ----------
-const anim = { flashes: [], missiles: [], cars: [], flames: [], head: null, jaw: null, beam: null };
+const anim = { flashes: [], missiles: [], cars: [], flames: [], flameVis: [], head: null, jaw: null, beam: null };
 const monster = new THREE.Group();
 {
   const skin = skinPaint(), skinBelly = skinPaint(C.skin, true), dark = skinPaint(C.skinDark);
@@ -197,24 +199,29 @@ H.spots.kaiju = [0, -3, 10, 36];
 
 // ---------- towers ----------
 const tower = (x, z, h, base, seed, o = {}) => {
-  const paints = { wall: towerPaint(base, seed, o), roof: roofPaint(base) };
-  const node = block(o.w || 8.2, o.d || 8.2, h * 1.12, paints, seed);
-  const g = new THREE.Group(); g.add(node); if (o.lean) { node.rotation.z = o.lean; node.position.y = -h * Math.abs(o.lean) * 0.4; }
-  place(g, h * 1.12, x, z, o.yaw || 0);
-  return g;
+  // Crossed-card towers (MAX, 2026-12-18): two windowed cards crossing at the footprint centre, each on
+  // its own popup hinge, so towers fold perfectly FLAT like the harbour houses. Boxes remain only for
+  // the monster, tanks and cars. back:'mirror' prints the window grid on both faces for the 360 orbit.
+  const Hh = h * 1.12, W = o.w || 8.2;
+  const pts = [[-W / 2, 0], [W / 2, 0], [W / 2, Hh], [-W / 2, Hh]];
+  const mk = (sd) => { const m = P3.makeCard(pts, { ...cardOpts(), seed: sd, paint: towerPaint(base, sd, o), back: 'mirror', pxPerUnit: 40 }); if (o.lean) m.rotation.z = o.lean; return m; };
+  place(mk(seed), Hh, x, z, o.yaw || 0);
+  place(mk(seed + 31), Hh, x, z, (o.yaw || 0) + Math.PI / 2);
 };
 tower(-32, -22, 14, C.towerA, 101); tower(-13, -24, 11, C.towerB, 103); tower(8, -25, 16, C.towerA, 105);
 tower(20, -23, 12, C.towerC, 107); tower(38, -24, 15, C.towerB, 109); tower(-36, -6, 12, C.towerC, 111);
 tower(-38, 6, 10, C.towerA, 113); tower(36, -4, 13, C.towerA, 115); tower(40, 8, 11, C.towerB, 117);
-tower(-28, -1, 9, C.towerB, 119); tower(30, 3, 9, C.towerC, 121);
+tower(-28, -1, 9, C.towerB, 119, { broken: true }); tower(30, 3, 9, C.towerC, 121, { broken: true });   // damage zoning: avenue-adjacent towers already hit
 tower(27, -19, 13, C.towerB, 123, { broken: true, lean: 0.07 });   // damaged, leaning
 H.spots.city = [27, -19, 0, 22];
 
 // the burning tower: flames attached at its roof, paper smoke climbing
 const burnPos = [-24, -18], burnH = 15;
 {
+  const bpts = [[-4.1, 0], [4.1, 0], [4.1, burnH], [-4.1, burnH]];
+  place(P3.makeCard(bpts, { ...cardOpts(), seed: 131, paint: towerPaint(C.towerA, 131, { broken: true }), back: 'mirror', pxPerUnit: 40 }), burnH, burnPos[0], burnPos[1], 0.2);
+  place(P3.makeCard(bpts, { ...cardOpts(), seed: 162, paint: towerPaint(C.towerA, 162, { broken: true }), back: 'mirror', pxPerUnit: 40 }), burnH, burnPos[0], burnPos[1], 0.2 + Math.PI / 2);
   const tg = new THREE.Group();
-  tg.add(block(8.2, 8.2, burnH, { wall: towerPaint(C.towerA, 131, { broken: true }), roof: roofPaint(C.towerA) }, 131));
   const flamePts = (w, h) => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push([-Math.sin(t * Math.PI) * w * (1 - t * 0.55) - w * 0.12 * Math.sin(t * 9), t * h]); } for (let i = 10; i >= 0; i--) { const t = i / 10; p.push([Math.sin(t * Math.PI) * w * (1 - t * 0.55) * 0.8, t * h]); } return p; };
   const flame = (w, h, col) => P3.makeCard(flamePts(w, h), { ...cardOpts(), seed: 141 + Math.round(w * 10), paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.35, blurPx: 4 }); } });
   for (const [fx, fz, s] of [[-1.6, 0.4, 1], [1.4, -0.8, 0.8], [0.2, 1.6, 0.65]]) {
@@ -222,7 +229,7 @@ const burnPos = [-24, -18], burnH = 15;
     const f2 = flame(1.1 * s, 2.5 * s, '#f59a23'); f2.position.set(fx, burnH - 0.1, fz + 0.15); tg.add(f2);
     const f3 = flame(0.6 * s, 1.5 * s, '#ffd94d'); f3.position.set(fx, burnH, fz + 0.3); tg.add(f3);
     const fx2 = flame(1.7 * s, 3.6 * s, '#e8641e'); fx2.position.set(fx, burnH - 0.2, fz); fx2.rotation.y = Math.PI / 2; tg.add(fx2);
-    anim.flames.push(f1, f2, f3, fx2);
+    anim.flames.push(f1, f2, f3, fx2); anim.flameVis.push(f1, f2, f3, fx2);
   }
   place(tg, burnH + 3, burnPos[0], burnPos[1], 0.2);
   H.lamp(burnPos[0], burnH + 2, burnPos[1] + 2, 1.4, 16);
@@ -238,13 +245,13 @@ const burnPos = [-24, -18], burnH = 15;
 }
 
 // rubble piles: at the monster's feet, the collapsed corner, along the avenue
-for (let k = 0; k < 7; k++) { let rx = between(-9, 10), rz = between(-8, 4); if (((rx - 4.5) / 8) ** 2 + ((rz - 5.5) / 5) ** 2 < 1) rz = between(-8, 0); popup(...rubble(), { x: rx, z: rz, yaw: rnd() * 3, scale: between(0.9, 1.5) }); }
+for (let k = 0; k < 7; k++) { let rx = between(-9, 10), rz = between(-8, 4); if (((rx - 7) / 8.5) ** 2 + ((rz - 9) / 5.5) ** 2 < 1) rz = between(-8, 0); popup(...rubble(), { x: rx, z: rz, yaw: rnd() * 3, scale: between(0.9, 1.5) }); }
 for (let k = 0; k < 4; k++) popup(...rubble(), { x: 27 + between(-5, 5), z: -19 + between(-4, 5), yaw: rnd() * 3, scale: between(1, 1.7) });
 for (let k = 0; k < 4; k++) popup(...rubble(), { x: between(-40, 40), z: between(10, 16), yaw: rnd() * 3, scale: between(0.6, 1) });
 
 // ---------- flame clusters: more buildings burning, plus the fires where the breath lands ----------
 const flameCluster = (s = 1, seed = 900) => {
-  const g = new THREE.Group();
+  const g = new THREE.Group(); anim.flameVis.push(g);
   const flamePts = (w, h) => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push([-Math.sin(t * Math.PI) * w * (1 - t * 0.55) - w * 0.12 * Math.sin(t * 9), t * h]); } for (let i = 10; i >= 0; i--) { const t = i / 10; p.push([Math.sin(t * Math.PI) * w * (1 - t * 0.55) * 0.8, t * h]); } return p; };
   const flame = (w, h, col) => P3.makeCard(flamePts(w, h), { ...cardOpts(), seed: seed + Math.round(w * 10), paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.35, blurPx: 4 }); } });
   for (const [fx, fz, fs] of [[-1.1, 0.2, 1], [1.0, -0.5, 0.75], [0.1, 1.0, 0.6]]) {
@@ -259,7 +266,7 @@ place(onRoof(flameCluster(1.05, 910), 17.9), 22.3, 8, -25, 0.3); H.lamp(8, 19, -
 place(onRoof(flameCluster(0.9, 930), 14.6), 18.4, 36, -4, 1.2); H.lamp(36, 16, -4, 1.3, 15);
 place(onRoof(flameCluster(0.7, 950), 12.3), 15.3, -13, -24, 0.8); H.lamp(-13, 13.5, -24, 1.1, 13);
 anim.groundFires = [];
-for (const [gx, gz, gs] of [[9, 9.5, 0.95], [12.5, 12, 0.8], [7, 13, 0.7]]) {
+for (const [gx, gz, gs] of [[9, 9.5, 0.95], [13, 10.8, 0.8], [6.5, 12.6, 0.7]]) {
   const node = flameCluster(gs, 970 + gx);
   node.visible = false;
   place(node, 3.4 * gs, gx, gz, gx);
@@ -272,7 +279,7 @@ const tank = (x, z, yaw, firing = false) => {
   const g = new THREE.Group();
   const hull = block(2.5, 3.4, 0.7, { wall: olivePaint, roof: olivePaint }, 201); hull.position.z = -0.4; g.add(hull);
   const tur = block(1.5, 1.7, 0.55, { wall: olivePaint, roof: olivePaint }, 203); tur.position.set(0, 0.7, -0.5); g.add(tur);
-  const barrel = block(0.34, 2.1, 0.34, { wall: olivePaint, roof: olivePaint }, 205); barrel.rotation.x = -Math.PI / 2; barrel.position.set(0, 1.05, -1.6); g.add(barrel);
+  const barrel = block(0.3, 0.3, 2.3, { wall: olivePaint, roof: olivePaint }, 205); barrel.rotation.x = -Math.PI / 2; barrel.position.set(0, 1.02, -1.35); g.add(barrel);   // gun barrel: block length tipped to point down -z, tip at the muzzle flash (MAX: tanks showed no barrel)
   if (firing) { const star = []; for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, r = i % 2 ? 0.45 : 1.05; star.push([Math.cos(a) * r, Math.sin(a) * r + 1]); }
     const flash = P3.makeCard(star, { ...cardOpts(), seed: 207, paint: (P) => { P.fill('#ffd94d'); P.innerShade('#e8641e', { alpha: 0.5, blurPx: 3 }); }, glowColor: '#ffc45a', glow: 2.4 });
     flash.position.set(0, 0.35, -3.6); g.add(flash); anim.flashes.push(flash); }
@@ -320,6 +327,11 @@ for (let k = 0; k < 16; k++) {
 }
 
 // ---------- projectiles: missiles and tank shells that fly at the monster and explode ----------
+// First-surface rule (MAX, 2026-12-18): every face of the monster is a receptor. A shot stops at the
+// FIRST surface of the body box along its path and explodes there - it never crosses the body to hit
+// the far side. The box approximates the torso/head volume in scene space (monster at (0,-3), yaw 0.8).
+const bodyBox = new THREE.Box3(new THREE.Vector3(-4.6, 2.5, -7.6), new THREE.Vector3(4.6, 21.8, 1.6));
+const firstHit = (from, aim) => { const dir = aim.clone().sub(from); const dist = dir.length(); dir.normalize(); const hit = new THREE.Vector3(); const p = new THREE.Ray(from, dir).intersectBox(bodyBox, hit); if (p && from.distanceTo(p) < dist - 0.3) return p.add(dir.clone().multiplyScalar(-0.25)); return aim.clone(); };
 const makeExplosion = (s = 1, seed = 500) => {
   const g = new THREE.Group();
   const star = (r, col, sd) => { const pts = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, rr = i % 2 ? r * 0.45 : r; pts.push([Math.cos(a) * rr, Math.sin(a) * rr + r]); } return P3.makeCard(pts, { ...cardOpts(), seed: sd, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.35, blurPx: 4 }); }, glowColor: '#ffc45a', glow: 2 }); };
@@ -339,21 +351,23 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     trail.position.set(-6.6, -0.55, -0.06); g.add(trail);
     const target = new THREE.Vector3(...to);
     const start = new THREE.Vector3(0, 26, 0);
+    g.scale.setScalar(0.8);   // MAX: missiles slightly too big
     g.position.copy(start); H.scene.add(g);
-    const boom = makeExplosion(1.6, seed + 40); boom.position.copy(target);
-    anim.missiles.push({ g, start, to: target, shots, boom, jet: jetIdx, cur: -1 });
+    const boom = makeExplosion(1.8, seed + 40); boom.position.copy(target);
+    anim.missiles.push({ g, start, aim: target, to: target.clone(), shots, boom, jet: jetIdx, cur: -1 });
   };
-  mkMissile(0, [-4.0, 17.5, -6.9], [{ t0: 5.3, fly: 1.2, boom: 0.5 }], 301);
-  mkMissile(1, [2.2, 21.5, -0.5], [{ t0: 6.5, fly: 1.2, boom: 0.5 }], 331);
-  mkMissile(0, [-3.5, 13, 0.6], [{ t0: 7.4, fly: 1.1, boom: 0.5 }], 361);
+  mkMissile(0, [-4.0, 17.5, -6.9], [{ t0: 5.3, fly: 1.2, boom: 0.65 }], 301);
+  mkMissile(1, [2.2, 21.5, -0.5], [{ t0: 6.5, fly: 1.2, boom: 0.65 }], 331);
+  mkMissile(0, [-3.5, 13, 0.6], [{ t0: 7.4, fly: 1.1, boom: 0.65 }], 361);
   // tank shells: bright tracers from the two firing tanks
   const mkShell = (from, to, shots, seed) => {
     const g = new THREE.Group();
     const s = P3.makeCard([[0, -0.16], [0.95, -0.1], [1.25, 0], [0.95, 0.1], [0, 0.16]], { ...cardOpts(), seed, paint: (P) => { P.fill('#ffe9a8'); P.innerShade('#e8641e', { alpha: 0.4, blurPx: 2 }); }, glowColor: '#ffc45a', glow: 2.6 });
     g.add(s);
-    const start = new THREE.Vector3(...from), target = new THREE.Vector3(...to);
+    const start = new THREE.Vector3(...from), target = firstHit(start, new THREE.Vector3(...to));
+    g.scale.setScalar(0.85);
     g.position.copy(start); aimAt(g, start, target); H.scene.add(g);
-    const boom = makeExplosion(0.6, seed + 40); boom.position.copy(target);
+    const boom = makeExplosion(0.6, seed + 40); boom.position.copy(target); boom.rotation.y = Math.atan2(target.x, target.z + 3);
     anim.missiles.push({ g, start, to: target, shots, boom, jet: null, cur: -1 });
   };
   mkShell([3.4, 1.4, 11.6], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601);
@@ -369,7 +383,7 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     top.rotation.x = Math.PI / 2; g.add(top);
     const side = P3.makeCard([[-3.2, 0], [-3.0, 0.9], [-2.2, 0.95], [-1.6, 0.35], [2.8, 0.28], [3.6, 0], [2.8, -0.3], [-2.6, -0.32]], { ...cardOpts(), seed: seed + 2, paint: jetPaint });
     g.add(side);
-    g.scale.setScalar(1.15); H.scene.add(g); return g;
+    g.scale.setScalar(0.78); H.scene.add(g); return g;   // MAX: jets were too big
   };
   anim.jets = [
     { g: mkJet(701), r: 25, h: 24, speed: 0.22, dir: 1, phase: 0 },
@@ -388,8 +402,10 @@ anim.searchlights = [];
     const hw = new THREE.Group(); hw.rotation.x = Math.PI / 2; hw.add(mk(1.7, seed + 1)); g.add(hw);
     const dot = P3.makeCard(P2.shape.mound(P2.rng(seed + 5), { w: 1.15, h: 1.15, lobes: 8, depth: 0.4 }), { ...cardOpts(), seed: seed + 6, paint: (P) => { P.fill('#eef4ff'); }, glowColor: '#dfeaff', glow: 3 });
     dot.position.set(0, -0.6, 0); g.add(dot);
+    // translucent additive beams (Claude's prototype): no longer solid white swords, and the warm
+    // H.lamp at each source is gone, so the light count drops and nothing fights the cold white
+    g.traverse((o) => { if (o.isMesh && o !== dot) { o.castShadow = false; for (const m of o.material) Object.assign(m, { transparent: true, opacity: 0.14, depthWrite: false, blending: THREE.AdditiveBlending }); } });
     g.position.copy(S); aimAt(g, S, T); H.scene.add(g);
-    H.lamp(from[0], from[1], from[2], 1.6, 16);
     anim.searchlights.push({ g, y: g.rotation.y, z: g.rotation.z, ph: seed * 0.37 });
   };
   beamOf([-32, 16.4, -22], [0, 13.5, -3], 901);
@@ -430,15 +446,29 @@ if (!flags.TEST) {
   life.cloudShadows({ count: 3 });
   life.reset(H.target);
   const lifeGroup = H.scene.getObjectByName('life');
+  // dynamic event lights (reviewers' note: light should change the space, not just tint props):
+  // an orange breath light at the impact point and a blue charge light behind the spines
+  const breathLight = new THREE.PointLight('#ff7a26', 0, 38, 1.1); breathLight.position.set(8.5, 3.5, 11); H.scene.add(breathLight);
+  const chargeLight = new THREE.PointLight('#37b6ff', 0, 34, 1.1); chargeLight.position.set(0, 15, -8); H.scene.add(chargeLight);
   const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
   let animT = 0;   // animation clock: only advances while the paper world is fully standing
+  let smokeClock = 0, standClock = 0;   // entrance-staging clocks (reset whenever the world folds)
   H.onStep((t, dt) => {
     const openK = H.openness ?? 1, standing = openK > 0.97, fx = openK > 0.5;
     if (standing) animT += dt;
     const tt = animT, live = standing;
     const cyc = tt % 16;   // the four acts: 0-5 quiet, 5-9 volley, 9-13 roar+breath, 13-16 embers
-    if (lifeGroup) lifeGroup.visible = fx;
-    if (live) life.update(dt, H.target);
+    // ENTRANCE STAGING (MAX, 2026-12-18): the cast enters in order - buildings finish rising, THEN the
+    // flames catch, THEN the smoke climbs, searchlights switch on, and only then do the jets fly in.
+    if (openK < 0.5) { smokeClock = 0; standClock = 0; }
+    const stageFlame = openK > 0.9;
+    if (stageFlame) smokeClock += dt;
+    const stageSmoke = smokeClock > 1.2, stageSearch = openK > 0.96;
+    if (standing) standClock += dt;
+    const jetK = sstep(0.1, 2.6, standClock);
+    for (const f of anim.flameVis || []) f.visible = stageFlame;
+    if (lifeGroup) lifeGroup.visible = stageSmoke;
+    if (live && stageSmoke) life.update(dt, H.target);
     for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
     for (const m of anim.missiles) {
       if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.cur = -1; continue; }
@@ -448,7 +478,7 @@ if (!flags.TEST) {
         if (lt < 0 || lt >= sh.fly + sh.boom) continue;
         active = true;
         if (lt < sh.fly) {
-          if (m.cur !== si) { m.cur = si; if (m.jet != null && anim.jets) { m.start.copy(anim.jets[m.jet].g.position); aimAt(m.g, m.start, m.to); } }
+          if (m.cur !== si) { m.cur = si; if (m.jet != null && anim.jets) { m.start.copy(anim.jets[m.jet].g.position); m.to.copy(firstHit(m.start, m.aim)); m.boom.position.copy(m.to); m.boom.rotation.y = Math.atan2(m.to.x, m.to.z + 3); aimAt(m.g, m.start, m.to); } }
           m.g.position.lerpVectors(m.start, m.to, lt / sh.fly); m.g.visible = true; if (m.boom) m.boom.visible = false;
         } else { m.cur = -1; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (lt - sh.fly) / sh.boom; m.boom.scale.setScalar(0.5 + k * 1.5); } }
         break;
@@ -456,14 +486,15 @@ if (!flags.TEST) {
       if (!active) { m.cur = -1; m.g.visible = false; if (m.boom) m.boom.visible = false; }
     }
     for (const j of anim.jets || []) {
-      j.g.visible = fx;
+      j.g.visible = standing && standClock > 0.1;   // jets fly IN from far/high once the city stands
       const a = j.phase + tt * j.speed * j.dir;
-      const px = Math.cos(a) * j.r, pz = -6 + Math.sin(a) * j.r * 0.72;
+      const rr = j.r + (1 - jetK) * 26, hh = j.h + (1 - jetK) * 15;
+      const px = Math.cos(a) * rr, pz = -6 + Math.sin(a) * rr * 0.72;
       const hx = -Math.sin(a) * j.dir, hz = Math.cos(a) * 0.72 * j.dir;
-      j.g.position.set(px, j.h + Math.sin(tt * 0.7 + j.phase) * 0.8, pz);
+      j.g.position.set(px, hh + Math.sin(tt * 0.7 + j.phase) * 0.8, pz);
       j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
     }
-    for (const s of anim.searchlights || []) { s.g.visible = fx; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
+    for (const s of anim.searchlights || []) { s.g.visible = stageSearch; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
     for (const gf of anim.groundFires || []) gf.visible = live && cyc > 11.2 && cyc < 15.6;
     anim.flashes.forEach((f, i) => { f.visible = live && cyc > 5 && cyc < 9 && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
     anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7), 1); });
@@ -472,15 +503,22 @@ if (!flags.TEST) {
     if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
-    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 1.12 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 21.3 - lt * 2.4 * breath; } });
+    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 21.3 - lt * 2.4 * breath; } });
     // CHARGE-UP (both reviewers' P0, MAX picked it 2026-12-18): after the volley a quiet beat, then the
     // spines ignite one by one from tail tip to neck (9.0-10.4 s) while the monster crouches; the glow
     // holds through the breath and decays across the embers. Base glow is dim (0.55) so the wave reads.
-    (anim.spines || []).forEach((s) => { const lit = sstep(9.0 + s.ord * 1.05, 9.35 + s.ord * 1.05, cyc) * (1 - sstep(13.0, 15.4, cyc)); if (s.node.userData.setGlow) s.node.userData.setGlow(0.55 + lit * 3.0); const sc = 1 + lit * 0.12; s.node.scale.set(sc, sc, sc); });
+    let maxLit = 0;
+    (anim.spines || []).forEach((s) => { const lit = sstep(9.0 + s.ord * 1.05, 9.35 + s.ord * 1.05, cyc) * (1 - sstep(13.0, 15.4, cyc)); if (lit > maxLit) maxLit = lit; if (s.node.userData.setGlow) s.node.userData.setGlow(0.55 + lit * 3.0); const sc = 1 + lit * 0.12; s.node.scale.set(sc, sc, sc); });
     monster.position.y = Math.sin(tt * 0.9) * 0.12 - 0.5 * sstep(8.9, 9.7, cyc) * (1 - sstep(10.5, 11.1, cyc));
+    // weight: the monster flinches at each impact and leans into the breath (reviewers: it read as a figurine)
+    let flinch = 0; for (const ti of [6.3, 6.5, 7.45, 7.7, 8.3, 8.5, 8.75]) { const d = cyc - ti; if (d > 0 && d < 0.4) flinch += (1 - d / 0.4) * Math.sin(d * 42); }
+    monster.rotation.z = 0.016 * flinch; monster.rotation.x = 0.05 * breath;
+    const fadeK = sstep(0.5, 0.97, openK);
+    breathLight.intensity = breath * 3.4 * fadeK;
+    chargeLight.intensity = maxLit * 2.6 * fadeK;
     if (anim.beam) { const on = live && cyc > 11.0 && cyc < 12.8; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 11.0) / 0.3) * (1 - sstep(12.5, 12.8, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
-  H.onRestart(() => life.reset(H.target));
+  H.onRestart(() => { animT = 0; life.reset(H.target); });   // restart replays the cycle from 0 (Claude's bug find)
 }
 
 H.start();
