@@ -172,6 +172,23 @@ const monster = new THREE.Group();
   const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
   const roar = P3.makeCard(burst, { ...cardOpts(), seed: 99, paint: (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.52}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.09; g.strokeStyle = '#221d16'; g.strokeText('ROAAAR!!', 0, 0); g.fillStyle = '#c8352a'; g.fillText('ROAAAR!!', 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.25, blurPx: 5 }); } });
   roar.position.set(2.2, 24.4, 1.6); roar.rotation.z = -0.1; monster.add(roar); anim.roar = roar; roar.visible = false;
+  // shockwave rings from the mouth (director's cut #2, MAX picked it 2026-12-18): paper rings that
+  // expand outward while it roars. The ROAAAR card above stays in the code as the fallback, just never shown.
+  anim.rings = [];
+  {
+    // kit cards are opaque paper (a transparent fill still prints as paper), so each ring is built
+    // from three arc-segment cards with gaps - which suits the manga look anyway
+    const segPts = (a0, a1, rO, rI) => { const pts = [], n = 9; for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; pts.push([Math.cos(a) * rO, Math.sin(a) * rO]); } for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * i / n; pts.push([Math.cos(a) * rI, Math.sin(a) * rI]); } return pts; };
+    const segPaint = (P) => { P.fill('#fff6e0'); P.innerShade('#c8a06a', { alpha: 0.35, blurPx: 3 }); };
+    for (let i = 0; i < 3; i++) {
+      const grp = new THREE.Group();
+      for (let s = 0; s < 3; s++) {
+        const a0 = s * (Math.PI * 2 / 3) + 0.18, a1 = (s + 1) * (Math.PI * 2 / 3) - 0.18;
+        grp.add(P3.makeCard(segPts(a0, a1, 3, 2.42), { ...cardOpts(), seed: 421 + i * 7 + s, paint: segPaint }));
+      }
+      grp.position.set(0.8, 21.3, 5.2); grp.visible = false; monster.add(grp); anim.rings.push(grp);
+    }
+  }
 }
 place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
 H.spots.kaiju = [0, -3, 10, 36];
@@ -439,7 +456,8 @@ if (!flags.TEST) {
     const breath = sstep(10.15, 10.55, cyc) * (1 - sstep(11.9, 12.3, cyc));
     if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
-    if (anim.roar) { const on = cyc > 9.5 && cyc < 12.1; anim.roar.visible = on; if (on) anim.roar.scale.setScalar(0.95 + 0.5 * Math.min(1, (cyc - 9.5) / 0.25)); }
+    if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
+    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (9.6 + i * 0.55); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.position.z = 5.2 + lt * 2.6; } });
     monster.position.y = Math.sin(tt * 0.9) * 0.12;
     if (anim.beam) { const on = cyc > 10.2 && cyc < 12.2; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 10.2) / 0.3) * (1 - sstep(11.9, 12.2, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
