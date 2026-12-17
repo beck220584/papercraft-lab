@@ -21,7 +21,7 @@ const C = {
   glass: '#5d7d8c', lit: '#ffd98a', olive: '#5a6136', oliveDark: '#454b2a', rubble: '#8d8578', ink: '#2e2a24',
 };
 const PORTRAIT = typeof window !== 'undefined' && window.innerWidth < window.innerHeight;
-const H = createHarness({ ground: C.concrete, mood: 'night', lens: { taps: 24 }, light: { mapSize: 2048 }, view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 106 : 96, target: [0, PORTRAIT ? 8 : 7, PORTRAIT ? -2 : -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });   // portrait dist/target fixed per Claude's review prototype
+const H = createHarness({ ground: C.concrete, mood: 'night', lens: { taps: 24 }, light: { mapSize: 2048 }, view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 106 : 96, target: [0, PORTRAIT ? 8 : 7, PORTRAIT ? -2 : -4], subjectY: -0.12 }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });   // portrait: dist 106/target per Claude's prototype; subjectY -0.12 is the real portrait framing control (harness recomputes target z in portrait, Claude round-2 find)
 const { flags } = H;
 const D = P2.draw2;
 let rnd = P2.rng(4242);
@@ -70,10 +70,10 @@ H.printGround(({ g, ppu, X, Z, rnd, washes, torn, drifts }) => {
   torn(scorchBlob(7.0, 8.6, 6.8, 4.4, 15), 'rgba(56,49,40,0.5)', 'rgba(30,26,20,0.3)');
   torn(scorchBlob(7.4, 9.2, 4.2, 2.7, 13), 'rgba(41,36,29,0.55)', 'rgba(0,0,0,0)');
   torn(scorchBlob(10.8, 7.2, 3.4, 2.2, 11), 'rgba(56,49,40,0.38)', 'rgba(0,0,0,0)');
-  for (const [fx, fz] of [[9, 9.5], [13, 10.8], [6.5, 12.6]]) { g.fillStyle = 'rgba(30,26,21,0.55)'; g.beginPath(); g.ellipse(X(fx), Z(fz), 1.9 * ppu, 1.35 * ppu, 0, 0, 7); g.fill(); }
-  for (let k = 0, n = 42; k < n; k++) {   // a few dim ember flecks in the char
+  for (const [fx, fz] of [[9, 9.5], [13, 10.8], [6.5, 12.6]]) { g.fillStyle = 'rgba(30,26,21,0.3)'; g.beginPath(); g.ellipse(X(fx), Z(fz), 1.9 * ppu, 1.35 * ppu, 0, 0, 7); g.fill(); }
+  for (let k = 0, n = 42; k < n; k++) {   // a few dim ember flecks in the char (centred on the NEW breath-landing spots, Claude round-2)
     const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
-    const ex = 4.6 + Math.cos(a) * rr * 6.4, ez = 5.2 + Math.sin(a) * rr * 4;
+    const ex = 9.5 + Math.cos(a) * rr * 6.4, ez = 11 + Math.sin(a) * rr * 4;
     g.fillStyle = P2.rgba(rnd() < 0.25 ? '#e8641e' : '#7a5a34', 0.12 + rnd() * 0.2);
     g.beginPath(); g.ellipse(X(ex), Z(ez), (0.08 + rnd() * 0.15) * ppu, (0.05 + rnd() * 0.1) * ppu, rnd() * 3, 0, 7); g.fill();
   }
@@ -240,7 +240,7 @@ const burnPos = [-24, -18], burnH = 15;
   const sg = new THREE.Group();
   const puffsAt = [[0, burnH - 0.5, 0, 6.5], [1.8, burnH + 2.6, -0.6, 8], [4.2, burnH + 5.6, -1.2, 9.5], [7.5, burnH + 8.6, -1.8, 11]];
   for (const [px, py, pz, w] of puffsAt) { const m = P3.makeCard(P2.shape.mound(P2.rng(200 + px), { w, h: w * 0.52, lobes: 8, depth: 0.2 }), { ...cardOpts(), seed: 160 + px, paint: smokePaint(0.96) }); m.position.set(px, py, pz); sg.add(m); }
-  const node = new THREE.Group(); node.add(sg);
+  const node = new THREE.Group(); node.add(sg); anim.smokeMound = sg;   // entrance staging gates this in the driver (Claude/GPT round-2: it used to rise with the tower, before its cue)
   popup(null, null, { node, height: 1, x: burnPos[0], z: burnPos[1], yaw: 0 });
 }
 
@@ -328,10 +328,19 @@ for (let k = 0; k < 16; k++) {
 
 // ---------- projectiles: missiles and tank shells that fly at the monster and explode ----------
 // First-surface rule (MAX, 2026-12-18): every face of the monster is a receptor. A shot stops at the
-// FIRST surface of the body box along its path and explodes there - it never crosses the body to hit
-// the far side. The box approximates the torso/head volume in scene space (monster at (0,-3), yaw 0.8).
-const bodyBox = new THREE.Box3(new THREE.Vector3(-4.6, 2.5, -7.6), new THREE.Vector3(4.6, 21.8, 1.6));
-const firstHit = (from, aim) => { const dir = aim.clone().sub(from); const dist = dir.length(); dir.normalize(); const hit = new THREE.Vector3(); const p = new THREE.Ray(from, dir).intersectBox(bodyBox, hit); if (p && from.distanceTo(p) < dist - 0.3) return p.add(dir.clone().multiplyScalar(-0.25)); return aim.clone(); };
+// FIRST surface along its path and explodes there - it never crosses the body to hit the far side.
+// Round-2 fix (Claude A / GPT R02): the old fixed bodyBox missed the real silhouette (a missile sank
+// ~1.1 in before bursting, shells burst 5-6.5 short in mid-air). Now raycast the monster's ACTUAL
+// meshes, computed AT LAUNCH (at build time the monster is still folded flat). Beam/roar/rings are
+// not solid. Claude verified on a copy: all 7 test hits stop 0.25-0.29 in front of the surface.
+const _ray = new THREE.Raycaster(); let _solids = null;
+const meshHit = (from, aim) => {
+  if (!_solids) { const skip = new Set([anim.beam, anim.roar, ...(anim.rings || [])]); _solids = [];
+    const walk = (o) => { if (skip.has(o)) return; if (o.isMesh) _solids.push(o); o.children.forEach(walk); }; walk(monster); }
+  const dir = aim.clone().sub(from).normalize(); monster.updateWorldMatrix(true, true); _ray.set(from, dir);
+  const h = _ray.intersectObjects(_solids, false)[0];
+  return h ? h.point.addScaledVector(dir, -0.25) : aim.clone();
+};
 const makeExplosion = (s = 1, seed = 500) => {
   const g = new THREE.Group();
   const star = (r, col, sd) => { const pts = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, rr = i % 2 ? r * 0.45 : r; pts.push([Math.cos(a) * rr, Math.sin(a) * rr + r]); } return P3.makeCard(pts, { ...cardOpts(), seed: sd, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.35, blurPx: 4 }); }, glowColor: '#ffc45a', glow: 2 }); };
@@ -364,11 +373,11 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     const g = new THREE.Group();
     const s = P3.makeCard([[0, -0.16], [0.95, -0.1], [1.25, 0], [0.95, 0.1], [0, 0.16]], { ...cardOpts(), seed, paint: (P) => { P.fill('#ffe9a8'); P.innerShade('#e8641e', { alpha: 0.4, blurPx: 2 }); }, glowColor: '#ffc45a', glow: 2.6 });
     g.add(s);
-    const start = new THREE.Vector3(...from), target = firstHit(start, new THREE.Vector3(...to));
+    const start = new THREE.Vector3(...from), aim = new THREE.Vector3(...to);
     g.scale.setScalar(0.85);
-    g.position.copy(start); aimAt(g, start, target); H.scene.add(g);
-    const boom = makeExplosion(0.6, seed + 40); boom.position.copy(target); boom.rotation.y = Math.atan2(target.x, target.z + 3);
-    anim.missiles.push({ g, start, to: target, shots, boom, jet: null, cur: -1 });
+    g.position.copy(start); H.scene.add(g);
+    const boom = makeExplosion(0.6, seed + 40);
+    anim.missiles.push({ g, start, aim, to: start.clone(), shots, boom, jet: null, cur: -1 });   // 'to' is raycast at launch in the driver, like the missiles
   };
   mkShell([3.4, 1.4, 11.6], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601);
   mkShell([12.6, 1.4, -1.8], [3.5, 10, -6.6], [{ t0: 6.9, fly: 0.55, boom: 0.35 }, { t0: 8.2, fly: 0.55, boom: 0.35 }], 641);
@@ -449,10 +458,11 @@ if (!flags.TEST) {
   // dynamic event lights (reviewers' note: light should change the space, not just tint props):
   // an orange breath light at the impact point and a blue charge light behind the spines
   const breathLight = new THREE.PointLight('#ff7a26', 0, 38, 1.1); breathLight.position.set(8.5, 3.5, 11); H.scene.add(breathLight);
-  const chargeLight = new THREE.PointLight('#37b6ff', 0, 34, 1.1); chargeLight.position.set(0, 15, -8); H.scene.add(chargeLight);
+  const chargeLight = new THREE.PointLight('#37b6ff', 0, 34, 1.1); chargeLight.position.set(10, 15, 4); H.scene.add(chargeLight);   // moved to the camera side of the spines (Claude round-2: behind the monster it changed 0.03% of pixels = invisible)
   const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
   let animT = 0;   // animation clock: only advances while the paper world is fully standing
   let smokeClock = 0, standClock = 0;   // entrance-staging clocks (reset whenever the world folds)
+  let lastHitT = -9;   // animT of the latest explosion ON the monster: the flinch keys off the event itself (GPT R04), not a fixed time list
   H.onStep((t, dt) => {
     const openK = H.openness ?? 1, standing = openK > 0.97, fx = openK > 0.5;
     if (standing) animT += dt;
@@ -463,10 +473,14 @@ if (!flags.TEST) {
     if (openK < 0.5) { smokeClock = 0; standClock = 0; }
     const stageFlame = openK > 0.9;
     if (stageFlame) smokeClock += dt;
-    const stageSmoke = smokeClock > 1.2, stageSearch = openK > 0.96;
-    if (standing) standClock += dt;
+    // ONE chained timeline (Claude B / GPT R01): smoke only after the flames, searchlights only after
+    // the smoke, jets only after the searchlights - the old independent triggers let the beams and
+    // jets arrive BEFORE the smoke. Static paper smoke is gated by the same cue as the dynamic smoke.
+    const stageSmoke = smokeClock > 1.2, stageSearch = smokeClock > 2.0;
+    if (standing && smokeClock > 2.6) standClock += dt;
     const jetK = sstep(0.1, 2.6, standClock);
     for (const f of anim.flameVis || []) f.visible = stageFlame;
+    if (anim.smokeMound) anim.smokeMound.visible = stageSmoke;
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     if (live && stageSmoke) life.update(dt, H.target);
     for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
@@ -478,9 +492,9 @@ if (!flags.TEST) {
         if (lt < 0 || lt >= sh.fly + sh.boom) continue;
         active = true;
         if (lt < sh.fly) {
-          if (m.cur !== si) { m.cur = si; if (m.jet != null && anim.jets) { m.start.copy(anim.jets[m.jet].g.position); m.to.copy(firstHit(m.start, m.aim)); m.boom.position.copy(m.to); m.boom.rotation.y = Math.atan2(m.to.x, m.to.z + 3); aimAt(m.g, m.start, m.to); } }
+          if (m.cur !== si) { m.cur = si; m.boomed = false; if (m.jet != null && anim.jets) m.start.copy(anim.jets[m.jet].g.position); m.to.copy(meshHit(m.start, m.aim)); m.boom.position.copy(m.to); m.boom.rotation.y = Math.atan2(m.to.x, m.to.z + 3); aimAt(m.g, m.start, m.to); }
           m.g.position.lerpVectors(m.start, m.to, lt / sh.fly); m.g.visible = true; if (m.boom) m.boom.visible = false;
-        } else { m.cur = -1; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (lt - sh.fly) / sh.boom; m.boom.scale.setScalar(0.5 + k * 1.5); } }
+        } else { if (!m.boomed) { m.boomed = true; lastHitT = tt; } m.cur = -1; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (lt - sh.fly) / sh.boom; m.boom.scale.setScalar(0.5 + k * 1.5); } }
         break;
       }
       if (!active) { m.cur = -1; m.g.visible = false; if (m.boom) m.boom.visible = false; }
@@ -509,16 +523,20 @@ if (!flags.TEST) {
     // holds through the breath and decays across the embers. Base glow is dim (0.55) so the wave reads.
     let maxLit = 0;
     (anim.spines || []).forEach((s) => { const lit = sstep(9.0 + s.ord * 1.05, 9.35 + s.ord * 1.05, cyc) * (1 - sstep(13.0, 15.4, cyc)); if (lit > maxLit) maxLit = lit; if (s.node.userData.setGlow) s.node.userData.setGlow(0.55 + lit * 3.0); const sc = 1 + lit * 0.12; s.node.scale.set(sc, sc, sc); });
-    monster.position.y = Math.sin(tt * 0.9) * 0.12 - 0.5 * sstep(8.9, 9.7, cyc) * (1 - sstep(10.5, 11.1, cyc));
+    // crouch WITHOUT sinking (GPT R04): the old whole-body -0.5 drop pushed the feet through the
+    // ground. The group origin sits at ground level, so a forward pitch around it reads as a crouch
+    // while the feet stay planted.
+    const crouchK = sstep(8.9, 9.7, cyc) * (1 - sstep(10.5, 11.1, cyc));
+    monster.position.y = Math.sin(tt * 0.9) * 0.12;
     // weight: the monster flinches at each impact and leans into the breath (reviewers: it read as a figurine)
-    let flinch = 0; for (const ti of [6.3, 6.5, 7.45, 7.7, 8.3, 8.5, 8.75]) { const d = cyc - ti; if (d > 0 && d < 0.4) flinch += (1 - d / 0.4) * Math.sin(d * 42); }
-    monster.rotation.z = 0.016 * flinch; monster.rotation.x = 0.05 * breath;
+    let flinch = 0; { const d = tt - lastHitT; if (d > 0 && d < 0.4) flinch = (1 - d / 0.4) * Math.sin(d * 42); }
+    monster.rotation.z = 0.016 * flinch; monster.rotation.x = 0.05 * breath + 0.085 * crouchK;
     const fadeK = sstep(0.5, 0.97, openK);
     breathLight.intensity = breath * 3.4 * fadeK;
     chargeLight.intensity = maxLit * 2.6 * fadeK;
     if (anim.beam) { const on = live && cyc > 11.0 && cyc < 12.8; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 11.0) / 0.3) * (1 - sstep(12.5, 12.8, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
-  H.onRestart(() => { animT = 0; life.reset(H.target); });   // restart replays the cycle from 0 (Claude's bug find)
+  H.onRestart(() => { animT = 0; smokeClock = 0; standClock = 0; lastHitT = -9; for (const m of anim.missiles) { m.cur = -1; m.boomed = false; m.g.visible = false; if (m.boom) m.boom.visible = false; } life.reset(H.target); });   // restart replays EVERYTHING from 0: cycle, entrance staging and projectile state (GPT R03)
 }
 
 H.start();
