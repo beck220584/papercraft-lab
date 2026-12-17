@@ -16,7 +16,8 @@ const C = {
   spine: '#37b6ff', spineCore: '#dff4ff', towerA: '#9aa0a4', towerB: '#8b9096', towerC: '#a8a9a0',
   glass: '#5d7d8c', lit: '#ffd98a', olive: '#5a6136', oliveDark: '#454b2a', rubble: '#8d8578', ink: '#2e2a24',
 };
-const H = createHarness({ ground: C.concrete, view: { pitch: 43, dist: 96, target: [0, 7, -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });
+const PORTRAIT = typeof window !== 'undefined' && window.innerWidth < window.innerHeight;
+const H = createHarness({ ground: C.concrete, view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 158 : 96, target: [0, PORTRAIT ? 9 : 7, PORTRAIT ? 1 : -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });
 const { flags } = H;
 const D = P2.draw2;
 let rnd = P2.rng(4242);
@@ -88,6 +89,7 @@ const rubblePaint = (P) => { P.gradient(P2.shade(C.rubble, 0.1), P2.shade(C.rubb
 const rubble = () => [P2.roughen(mound(between(3, 5), between(1.4, 2.4), 5, 0.12), rnd), rubblePaint];
 
 // ---------- the monster ----------
+const anim = { flashes: [], missiles: [], cars: [], flames: [], head: null, jaw: null, beam: null };
 const monster = new THREE.Group();
 {
   const skin = skinPaint(), skinBelly = skinPaint(C.skin, true), dark = skinPaint(C.skinDark);
@@ -119,9 +121,21 @@ const monster = new THREE.Group();
     ],
     roof: dark,
   };
-  add(block(5.0, 5.4, 3.4, headPaints, 61), 0, 19.2, 1.3);
+  const headNode = add(block(5.0, 5.4, 3.4, headPaints, 61), 0, 19.2, 1.3);
   const jawPaint = (P) => { P.fill(C.skinDark); P.draw(() => { const { box, g } = P; g.fillStyle = '#a04a3a'; g.fillRect(box.x0 + 2, box.y0 + 2, box.w - 4, box.h - 4); g.fillStyle = '#e9e2cf'; const n = 6; for (let i = 0; i < n; i++) { const x = box.x0 + box.w * (0.12 + i * 0.13); g.beginPath(); g.moveTo(x, box.y1); g.lineTo(x + box.w * 0.05, box.y1); g.lineTo(x + box.w * 0.025, box.y1 - box.h * 0.3); g.closePath(); g.fill(); } }); };
   const jaw = add(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63), 0, 18.6, 1.8); jaw.rotation.x = 0.55;
+  anim.head = headNode; anim.jaw = jaw;
+  // fire breath: crossed flame cards in front of the mouth, grown/flickered by the step hook
+  {
+    const beamPts = (len, wid) => [[0, -wid], [len * 0.55, -wid * 0.72], [len, 0], [len * 0.55, wid * 0.72], [0, wid]];
+    const beamCard = (len, wid, col, seed) => P3.makeCard(beamPts(len, wid), { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.3, blurPx: 4 }); } });
+    const beam = new THREE.Group();
+    for (const [len, wid, col, sd] of [[10.5, 1.15, '#e8641e', 401], [8.2, 0.8, '#f59a23', 403], [5.6, 0.48, '#ffe9a8', 405]]) {
+      const a = beamCard(len, wid, col, sd); a.rotation.y = -Math.PI / 2; beam.add(a);
+      const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1); b.rotation.y = -Math.PI / 2; wrap.add(b); beam.add(wrap);
+    }
+    beam.position.set(0, 0.9, 2.6); beam.visible = false; headNode.add(beam); anim.beam = beam;
+  }
   // glowing back spines: big on the torso, shrinking down the tail
   const spinePaint = (P) => { P.gradient('#9fdcff', '#0f6fd0', 0.5); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#eaf7ff', 0.85); g.beginPath(); g.moveTo(box.x0 + box.w * 0.45, box.y0); g.lineTo(box.x0 + box.w * 0.55, box.y0); g.lineTo(box.x0 + box.w * 0.5, box.y1 - box.h * 0.08); g.closePath(); g.fill(); }); P.innerShade('#0b4f86', { alpha: 0.4, blurPx: 4 }); };
   const spine = (w, h, x, y, z, tilt = 0) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 71 + Math.round(x * 10 + y), paint: spinePaint, glowColor: '#7fd4ff', glow: 2.6 }); m.position.set(x, y, z); m.rotation.y = Math.PI / 2; m.rotation.z = tilt; monster.add(m); };
@@ -174,6 +188,7 @@ const burnPos = [-24, -18], burnH = 15;
     const f2 = flame(1.1 * s, 2.5 * s, '#f59a23'); f2.position.set(fx, burnH - 0.1, fz + 0.15); tg.add(f2);
     const f3 = flame(0.6 * s, 1.5 * s, '#ffd94d'); f3.position.set(fx, burnH, fz + 0.3); tg.add(f3);
     const fx2 = flame(1.7 * s, 3.6 * s, '#e8641e'); fx2.position.set(fx, burnH - 0.2, fz); fx2.rotation.y = Math.PI / 2; tg.add(fx2);
+    anim.flames.push(f1, f2, f3, fx2);
   }
   place(tg, burnH + 3, burnPos[0], burnPos[1], 0.2);
   H.lamp(burnPos[0], burnH + 2, burnPos[1] + 2, 1.4, 16);
@@ -202,10 +217,10 @@ const tank = (x, z, yaw, firing = false) => {
   const barrel = block(0.34, 2.1, 0.34, { wall: olivePaint, roof: olivePaint }, 205); barrel.rotation.x = -Math.PI / 2; barrel.position.set(0, 1.05, -1.6); g.add(barrel);
   if (firing) { const star = []; for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, r = i % 2 ? 0.45 : 1.05; star.push([Math.cos(a) * r, Math.sin(a) * r + 1]); }
     const flash = P3.makeCard(star, { ...cardOpts(), seed: 207, paint: (P) => { P.fill('#ffd94d'); P.innerShade('#e8641e', { alpha: 0.5, blurPx: 3 }); }, glowColor: '#ffc45a', glow: 2.4 });
-    flash.position.set(0, 0.35, -3.6); g.add(flash); }
+    flash.position.set(0, 0.35, -3.6); g.add(flash); anim.flashes.push(flash); }
   place(g, 1.6, x, z, yaw);
 };
-tank(-9, 14.2, 0.15); tank(3, 15.2, -0.1, true); tank(11.5, 13.6, 0.3); tank(-17, 1, 1.35); tank(16.2, -1.5, -1.3, true);
+tank(-9, 14.2, 0.15); tank(3, 15.2, -0.1, true); tank(11.5, 13.6, 0.3); tank(-17, 1, -1.37); tank(16.2, -1.5, 1.48, true);
 const sfx = (text, w, x, z, yaw, s = 1) => {
   const burst = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, r = i % 2 ? 0.85 : 1; burst.push([Math.cos(a) * w * r, Math.sin(a) * w * 0.52 * r + w * 0.52]); }
   popup(burst, (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.5}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.08; g.strokeStyle = '#221d16'; g.strokeText(text, 0, 0); g.fillStyle = '#2e2a24'; g.fillText(text, 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.2, blurPx: 4 }); }, { x, z, yaw, scale: s });
@@ -215,8 +230,18 @@ sfx('RATATAT', 2.2, 19.5, 1.5, 0.5, 0.9);
 
 const carPaint = (col) => (P) => { P.fill(col); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#2c3840', 0.9); g.fillRect(box.x0 + box.w * 0.18, box.y0 + box.h * 0.52, box.w * 0.64, box.h * 0.3); }); P.innerShade('#1c1a14', { alpha: 0.35, blurPx: 3 }); };
 const carCols = ['#7a4a3a', '#4a5d75', '#8c8578', '#5d7050', '#a03a30'];
-for (const [cx, cz, cyaw, ci] of [[-24, 12.5, 1.62, 0], [-6, 10.8, 1.5, 1], [22, 14.8, 1.45, 2], [30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16, 6.5, -1.5, 1]]) {
+for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16, 6.5, -1.5, 1]]) {
   place(block(1.8, 3.4, 0.62, { wall: carPaint(carCols[ci]), roof: carPaint(carCols[ci]) }, 220 + ci), 0.7, cx, cz, cyaw);
+}
+// moving traffic on the avenue: added straight to the scene, driven by the step hook
+{
+  const mkCar = (ci, lane, speed, x0) => {
+    const g = block(1.8, 3.4, 0.62, { wall: carPaint(carCols[ci]), roof: carPaint(carCols[ci]) }, 230 + ci);
+    g.rotation.y = lane > 0 ? Math.PI / 2 : -Math.PI / 2;
+    g.position.set(x0, 0, lane > 0 ? 11.3 : 14.9);
+    H.scene.add(g); anim.cars.push({ g, v: speed * lane });
+  };
+  mkCar(0, 1, 4.2, -30); mkCar(1, 1, 3.4, 8); mkCar(3, 1, 5.0, -44); mkCar(2, -1, 3.8, 20); mkCar(4, -1, 4.6, -12);
 }
 // tiny fleeing people on the avenue and sidewalks: body card with the head painted on
 const personCard = [P2.roughen([[-0.17, 0], [0.17, 0], [0.12, 0.38], [0.09, 0.5], [-0.09, 0.5], [-0.12, 0.38]], rnd), (P) => { P.fill('#33302c'); P.draw(() => { const { box, g } = P; g.fillStyle = '#33302c'; g.beginPath(); g.arc((box.x0 + box.x1) / 2, box.y1 - box.h * 0.06, box.w * 0.17, 0, 7); g.fill(); }); }];
@@ -228,19 +253,61 @@ for (let k = 0; k < 16; k++) {
   popup(...personCard, { x, z, yaw: between(-0.7, 0.7) + (z > 12 ? 0 : Math.PI), scale: between(0.85, 1.1) });
 }
 
-// ---------- missiles (fixed in the air, added straight to the scene) ----------
+// ---------- projectiles: missiles and tank shells that fly at the monster and explode ----------
+const makeExplosion = (s = 1, seed = 500) => {
+  const g = new THREE.Group();
+  const star = (r, col, sd) => { const pts = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, rr = i % 2 ? r * 0.45 : r; pts.push([Math.cos(a) * rr, Math.sin(a) * rr + r]); } return P3.makeCard(pts, { ...cardOpts(), seed: sd, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.35, blurPx: 4 }); }, glowColor: '#ffc45a', glow: 2 }); };
+  g.add(star(1.6 * s, '#e8641e', seed)); const inner = star(1.05 * s, '#ffd94d', seed + 2); inner.position.z = 0.15; g.add(inner);
+  const cross = star(1.6 * s, '#e8641e', seed + 4); cross.rotation.y = Math.PI / 2; g.add(cross);
+  const smoke = P3.makeCard(P2.shape.mound(P2.rng(seed + 10), { w: 2.7 * s, h: 1.5 * s, lobes: 7, depth: 0.2 }), { ...cardOpts(), seed: seed + 11, paint: (P) => { P.fill('#6a6258'); P.innerShade('#33302a', { alpha: 0.4, blurPx: 5 }); } });
+  smoke.position.y = 1.1 * s; g.add(smoke);
+  g.visible = false; H.scene.add(g); return g;
+};
+const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length(); g.rotation.set(0, Math.atan2(-d.z, d.x), Math.asin(d.y / L)); };
 {
-  const mkMissile = (x, y, z, ry, rz) => {
+  const mkMissile = (from, to, period, off, seed) => {
     const g = new THREE.Group();
-    const body = P3.makeCard([[-2.6, -0.3], [1.9, -0.3], [2.9, 0], [1.9, 0.3], [-2.6, 0.3], [-3.1, 0.62], [-3.3, 0], [-3.1, -0.62]], { ...cardOpts(), seed: 301 + x, paint: (P) => { P.fill('#e8e2d2'); P.draw(() => { const { box, g: gg } = P; gg.fillStyle = '#e8641e'; gg.beginPath(); gg.moveTo(box.x0 + box.w * 0.78, box.y0); gg.lineTo(box.x1, (box.y0 + box.y1) / 2); gg.lineTo(box.x0 + box.w * 0.78, box.y1); gg.closePath(); gg.fill(); }); P.innerShade('#8a7c5c', { alpha: 0.3, blurPx: 3 }); } });
+    const body = P3.makeCard([[-2.6, -0.3], [1.9, -0.3], [2.9, 0], [1.9, 0.3], [-2.6, 0.3], [-3.1, 0.62], [-3.3, 0], [-3.1, -0.62]], { ...cardOpts(), seed, paint: (P) => { P.fill('#e8e2d2'); P.draw(() => { const { box, g: gg } = P; gg.fillStyle = '#e8641e'; gg.beginPath(); gg.moveTo(box.x0 + box.w * 0.78, box.y0); gg.lineTo(box.x1, (box.y0 + box.y1) / 2); gg.lineTo(box.x0 + box.w * 0.78, box.y1); gg.closePath(); gg.fill(); }); P.innerShade('#8a7c5c', { alpha: 0.3, blurPx: 3 }); } });
     g.add(body);
-    const trail = P3.makeCard(P2.shape.mound(P2.rng(320 + x), { w: 7.5, h: 1.15, lobes: 9, depth: 0.3 }), { ...cardOpts(), seed: 330 + x, paint: (P) => { P.gradient('rgba(238,232,216,0.95)', 'rgba(238,232,216,0.55)', 0.1); P.innerShade('rgba(120,110,90,0.4)', { alpha: 0.3, blurPx: 5 }); } });
+    const trail = P3.makeCard(P2.shape.mound(P2.rng(seed + 20), { w: 7.5, h: 1.15, lobes: 9, depth: 0.3 }), { ...cardOpts(), seed: seed + 21, paint: (P) => { P.gradient('rgba(238,232,216,0.95)', 'rgba(238,232,216,0.55)', 0.1); P.innerShade('rgba(120,110,90,0.4)', { alpha: 0.3, blurPx: 5 }); } });
     trail.position.set(-6.6, -0.55, -0.06); g.add(trail);
-    g.position.set(x, y, z); g.rotation.set(0, ry, rz); H.scene.add(g);
+    const start = new THREE.Vector3(...from), target = new THREE.Vector3(...to);
+    g.position.copy(start); aimAt(g, start, target); H.scene.add(g);
+    const boom = makeExplosion(1.6, seed + 40); boom.position.copy(target);
+    anim.missiles.push({ g, start, to: target, period, off, boom });
   };
-  mkMissile(-16, 15.5, -6, 0.15, -0.5);
-  mkMissile(19, 18.5, -10, -0.2, 0.55);
-  mkMissile(17, 12.5, 3, -0.3, 0.42);
+  mkMissile([-30, 19, -8], [0.5, 16, -1.5], 6.5, 0, 301);
+  mkMissile([30, 22, -12], [1.5, 20.5, -1.8], 7.5, 2.4, 331);
+  mkMissile([28, 13, 8], [-0.5, 8, -0.5], 8.5, 4.8, 361);
+  // tank shells: bright tracers from the two firing tanks
+  const mkShell = (from, to, period, off, seed) => {
+    const g = new THREE.Group();
+    const s = P3.makeCard([[0, -0.16], [0.95, -0.1], [1.25, 0], [0.95, 0.1], [0, 0.16]], { ...cardOpts(), seed, paint: (P) => { P.fill('#ffe9a8'); P.innerShade('#e8641e', { alpha: 0.4, blurPx: 2 }); }, glowColor: '#ffc45a', glow: 2.6 });
+    g.add(s);
+    const start = new THREE.Vector3(...from), target = new THREE.Vector3(...to);
+    g.position.copy(start); aimAt(g, start, target); H.scene.add(g);
+    const boom = makeExplosion(0.6, seed + 40); boom.position.copy(target);
+    anim.missiles.push({ g, start, to: target, period, off, boom });
+  };
+  mkShell([3.4, 1.4, 11.6], [1.2, 3.5, 0.5], 2.6, 0.3, 601);
+  mkShell([12.6, 1.4, -1.8], [2.5, 9, -1], 3.1, 1.4, 641);
+}
+
+// ---------- fighter jets circling overhead ----------
+{
+  const jetPaint = (P) => { P.fill('#646b73'); P.marks('stripe', { color: 'rgba(34,38,44,0.55)', alpha: 0.45, size: 0.08 }); P.innerShade('#26292e', { alpha: 0.4, blurPx: 3 }); };
+  const mkJet = (seed) => {
+    const g = new THREE.Group();
+    const top = P3.makeCard([[-3.2, -0.42], [-0.6, -0.5], [1.2, -2.3], [2.2, -2.35], [1.9, -0.45], [3.1, -0.3], [3.6, 0], [3.1, 0.3], [1.9, 0.45], [2.2, 2.35], [1.2, 2.3], [-0.6, 0.5], [-3.2, 0.42], [-2.7, 0]], { ...cardOpts(), seed, paint: jetPaint });
+    top.rotation.x = Math.PI / 2; g.add(top);
+    const side = P3.makeCard([[-3.2, 0], [-3.0, 0.9], [-2.2, 0.95], [-1.6, 0.35], [2.8, 0.28], [3.6, 0], [2.8, -0.3], [-2.6, -0.32]], { ...cardOpts(), seed: seed + 2, paint: jetPaint });
+    g.add(side);
+    g.scale.setScalar(1.15); H.scene.add(g); return g;
+  };
+  anim.jets = [
+    { g: mkJet(701), r: 27, h: 27, speed: 0.22, dir: 1, phase: 0 },
+    { g: mkJet(721), r: 33, h: 31, speed: 0.16, dir: -1, phase: 2.5 },
+  ];
 }
 
 // ---------- life: smoke from the burning tower, dust at the feet ----------
@@ -249,7 +316,31 @@ if (!flags.TEST) {
   life.puffs({ at: [[burnPos[0], burnH + 0.6, burnPos[1]]], perEmitter: 5, life: 5.5, rise: 0.55, size: [0.7, 1.6], colors: ['#6a6258', '#7d766a', '#57524a'] });
   life.cloudShadows({ count: 3 });
   life.reset(H.target);
-  H.onStep((t, dt) => life.update(dt, H.target));
+  const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  H.onStep((t, dt) => {
+    life.update(dt, H.target);
+    for (const c of anim.cars) { c.g.position.x += c.v * dt; if (c.g.position.x > 50) c.g.position.x = -50; if (c.g.position.x < -50) c.g.position.x = 50; }
+    for (const m of anim.missiles) {
+      const p = ((t + m.off) % m.period) / m.period, FLY = 0.45, BOOM = 0.62;
+      if (p < FLY) { m.g.position.lerpVectors(m.start, m.to, p / FLY); m.g.visible = true; if (m.boom) m.boom.visible = false; }
+      else if (p < BOOM) { m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (p - FLY) / (BOOM - FLY); m.boom.scale.setScalar(0.5 + k * 1.5); m.boom.rotation.y = t * 2; } }
+      else { m.g.visible = false; if (m.boom) m.boom.visible = false; }
+    }
+    for (const j of anim.jets || []) {
+      const a = j.phase + t * j.speed * j.dir;
+      const px = Math.cos(a) * j.r, pz = -6 + Math.sin(a) * j.r * 0.72;
+      const hx = -Math.sin(a) * j.dir, hz = Math.cos(a) * 0.72 * j.dir;
+      j.g.position.set(px, j.h + Math.sin(t * 0.7 + j.phase) * 0.8, pz);
+      j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
+    }
+    anim.flashes.forEach((f, i) => { f.visible = ((t * 0.9 + i * 0.47) % 1) < 0.14; });
+    anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(t * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(t * 11 + i * 1.7), 1); });
+    const cyc = t % 10, raise = sstep(1.5, 2.5, cyc) - sstep(4.3, 5.3, cyc);
+    if (anim.head) anim.head.rotation.x = -0.38 * raise;
+    if (anim.jaw) anim.jaw.rotation.x = 0.55 + 0.4 * raise;
+    monster.position.y = Math.sin(t * 0.9) * 0.12;
+    if (anim.beam) { const on = cyc > 2.5 && cyc < 4.3; anim.beam.visible = on; if (on) { const grow = Math.min(1, (cyc - 2.5) / 0.3) * (1 - sstep(4.0, 4.3, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(t * 31), 0.9 + 0.15 * Math.cos(t * 27), Math.max(0.05, grow)); } }
+  });
   H.onRestart(() => life.reset(H.target));
 }
 

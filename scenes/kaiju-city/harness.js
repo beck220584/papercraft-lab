@@ -601,7 +601,7 @@ export function createHarness({ bounds = { x0: -64, x1: 64, z0: -62, z1: 38 }, g
     addEventListener('keydown', () => sound.unlock());     // a player on the keys alone hears it too
     addEventListener('pointermove', (e) => {
       if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinchD > 0 && d > 0) view.dist = THREE.MathUtils.clamp(view.dist * pinchD / d, 24, 100); pinchD = d; return; }
+      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinchD > 0 && d > 0) view.dist = THREE.MathUtils.clamp(view.dist * pinchD / d, 24, 200); pinchD = d; return; }
       if (!drag || H.cameraController) return;
       drag.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
       view.tyaw = THREE.MathUtils.clamp(view.tyaw - e.movementX * 0.15, -12, 12);      // the world is filled where the camera
@@ -610,7 +610,7 @@ export function createHarness({ bounds = { x0: -64, x1: 64, z0: -62, z1: 38 }, g
     const endPointer = (e) => { const wasTap = drag && drag.moved < 6; pointers.delete(e.pointerId); if (pointers.size < 2) pinchD = 0; if (pointers.size === 0) { if (wasTap && autoOpen && !H.cameraController) setOpen(!up); drag = null; } };
     addEventListener('pointerup', endPointer);
     addEventListener('pointercancel', endPointer);
-    renderer.domElement.addEventListener('wheel', (e) => { e.preventDefault(); view.dist = THREE.MathUtils.clamp(view.dist * (1 + Math.sign(e.deltaY) * 0.08), 24, 100); }, { passive: false });
+    renderer.domElement.addEventListener('wheel', (e) => { e.preventDefault(); view.dist = THREE.MathUtils.clamp(view.dist * (1 + Math.sign(e.deltaY) * 0.08), 24, 200); }, { passive: false });
 
     // walking (?walk): WASD / arrows move the hero over the walk field; the camera follows and refits the shadow map.
     // Movement as the source game moves its player: velocity approaches the wanted one at a constant rate (a snappy
