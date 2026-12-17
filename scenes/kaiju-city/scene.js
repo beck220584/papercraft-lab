@@ -412,10 +412,10 @@ H.lamp(7, 4, 9, 1.25, 22);
 // (director's cut #3, MAX picked it 2026-12-18: the viewer watches the disaster from behind the rubble;
 //  anchored to the camera frame's bottom edge like the harbour's foreground trees, crossed cards for volume)
 {
-  const silPaint = (P) => { P.fill('#242830'); P.marks('speckle', { color: 'rgba(10,12,16,0.5)', alpha: 0.4, size: 0.07 }); P.innerShade('#0c0e12', { alpha: 0.55, blurPx: 8 }); };
+  const silPaint = (P) => { P.fill('#151920'); P.marks('speckle', { color: 'rgba(6,8,10,0.5)', alpha: 0.4, size: 0.07 }); P.innerShade('#05070a', { alpha: 0.6, blurPx: 8 }); };
   const skyline = (w, h, seed) => { const r = P2.rng(seed); const pts = [[-w / 2, 0]]; const peaks = 6; for (let i = 0; i <= peaks; i++) { const px = -w / 2 + w * i / peaks; pts.push([px, h * (0.45 + r() * 0.55) * (i === 0 || i === peaks ? 0.72 : 1)]); if (i < peaks) pts.push([px + w / peaks * 0.5, h * (0.3 + r() * 0.3)]); } pts.push([w / 2, 0]); return pts; };
   const silCluster = (w, h, seed) => { const g = new THREE.Group(); g.add(P3.makeCard(skyline(w, h, seed), { ...cardOpts(), seed, paint: silPaint })); const b = P3.makeCard(skyline(w, h, seed + 3), { ...cardOpts(), seed: seed + 3, paint: silPaint }); b.rotation.y = Math.PI / 2; g.add(b); return g; };
-  for (const [sx, dz, w, h, seed] of [[-0.95, 1.5, 24, 11.5, 501], [1.03, 3.5, 17, 8, 521]]) {
+  for (const [sx, dz, w, h, seed] of [[-0.88, 0.8, 30, 16, 501], [0.95, 2, 22, 11, 521]]) {
     const p = H.groundAt(sx, -1); if (!p) continue;
     place(silCluster(w, h, seed), h, p.x, p.z + dz, sx < 0 ? 0.35 : -0.3);
   }
