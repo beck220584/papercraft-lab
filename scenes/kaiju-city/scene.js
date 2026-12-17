@@ -120,6 +120,7 @@ const monster = new THREE.Group();
       claw.position.set(s * 2.7 + (t - 1) * 1.25, 0.1, 3.75); claw.rotation.x = -0.5; monster.add(claw);
     }
   }
+  const groundKids = new Set(monster.children);   // legs, feet, toe claws: grounded forever (GPT R04-2) - the crouch/breath pitch is applied to an upper-body pivot, never to these
   add(block(8.2, 5.6, 5.0, { wall: skin, roof: skin }, 41), 0, 6.5, -0.3);                       // hips
   const torso = add(block(9.2, 6.2, 7.5, { wall: [skinBelly, skin, skin, skin], roof: skin }, 43), 0, 11.5, 0); torso.rotation.x = 0.07;  // torso, belly plates on the front wall
   // arms hanging at the sides
@@ -167,9 +168,9 @@ const monster = new THREE.Group();
   // tail: shrinking segments curving away to the left-back, spines on top
   const tailSegs = [[0, -5.5, 0, 3.4, 4.6], [-2.6, -9.3, 0.5, 2.9, 4.0], [-6.2, -12.2, 0.9, 2.4, 3.4], [-10.6, -13.8, 1.25, 1.9, 2.8], [-15.2, -14.4, 1.5, 1.4, 2.2]];
   for (const [tx, tz, tyaw, th, ts] of tailSegs) {
-    const seg = block(ts, ts + 0.7, th, { wall: skin, roof: skin }, 81 + Math.round(-tz)); seg.position.set(tx, 0, tz); seg.rotation.y = tyaw; monster.add(seg);
+    const seg = block(ts, ts + 0.7, th, { wall: skin, roof: skin }, 81 + Math.round(-tz)); seg.position.set(tx, 0, tz); seg.rotation.y = tyaw; monster.add(seg); groundKids.add(seg);   // the tail rests on the ground too
     const sm = P3.makeCard([[-ts * 0.26, 0], [ts * 0.26, 0], [0, th * 0.52]], { ...cardOpts(), seed: 91 + Math.round(-tz), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 });
-    sm.position.set(tx, th - 0.1, tz); sm.rotation.y = Math.PI / 2 + tyaw; monster.add(sm); anim.spines.push({ node: sm, key: (19 - (th - 0.1)) + (-tz - 3.3) * 0.55 });
+    sm.position.set(tx, th - 0.1, tz); sm.rotation.y = Math.PI / 2 + tyaw; monster.add(sm); groundKids.add(sm); anim.spines.push({ node: sm, key: (19 - (th - 0.1)) + (-tz - 3.3) * 0.55 });
   }
   anim.spines.sort((a, b) => b.key - a.key); anim.spines.forEach((s, i) => { s.ord = anim.spines.length > 1 ? i / (anim.spines.length - 1) : 0; });   // ord 0 = tail tip, 1 = neck: the charge-up wave order
   // ROAAAR!! burst riding above the head
@@ -193,6 +194,12 @@ const monster = new THREE.Group();
       grp.position.set(0.8, 21.3, 5.2); grp.visible = false; monster.add(grp); anim.rings.push(grp);
     }
   }
+  // upper-body pivot at hip height (GPT R04-2): everything except legs/feet/claws/tail is re-parented
+  // under a pivot at y=6.2, so the crouch pitch and the breathing bob move ONLY the upper body and the
+  // feet can never be pushed through the ground. attach() preserves each part's built transform.
+  const upper = new THREE.Group(); upper.position.set(0, 6.2, 0); monster.add(upper); anim.upper = upper;
+  monster.updateMatrixWorld(true);
+  for (const ch of [...monster.children]) { if (ch !== upper && !groundKids.has(ch)) upper.attach(ch); }
 }
 place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
 H.spots.kaiju = [0, -3, 10, 36];
@@ -332,14 +339,16 @@ for (let k = 0; k < 16; k++) {
 // Round-2 fix (Claude A / GPT R02): the old fixed bodyBox missed the real silhouette (a missile sank
 // ~1.1 in before bursting, shells burst 5-6.5 short in mid-air). Now raycast the monster's ACTUAL
 // meshes, computed AT LAUNCH (at build time the monster is still folded flat). Beam/roar/rings are
-// not solid. Claude verified on a copy: all 7 test hits stop 0.25-0.29 in front of the surface.
+// not solid. meshHit returns the TRUE surface point; the driver keeps the boom there (0.25 proud)
+// and stops the projectile MODEL short by its tip length (GPT R02-2: the tip, not the origin, is
+// what must touch the surface - missile tip 2.9*0.8=2.32, shell tip 1.25*0.85=1.06).
 const _ray = new THREE.Raycaster(); let _solids = null;
 const meshHit = (from, aim) => {
   if (!_solids) { const skip = new Set([anim.beam, anim.roar, ...(anim.rings || [])]); _solids = [];
     const walk = (o) => { if (skip.has(o)) return; if (o.isMesh) _solids.push(o); o.children.forEach(walk); }; walk(monster); }
   const dir = aim.clone().sub(from).normalize(); monster.updateWorldMatrix(true, true); _ray.set(from, dir);
   const h = _ray.intersectObjects(_solids, false)[0];
-  return h ? h.point.addScaledVector(dir, -0.25) : aim.clone();
+  return h ? h.point.clone() : aim.clone();
 };
 const makeExplosion = (s = 1, seed = 500) => {
   const g = new THREE.Group();
@@ -363,7 +372,7 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     g.scale.setScalar(0.8);   // MAX: missiles slightly too big
     g.position.copy(start); H.scene.add(g);
     const boom = makeExplosion(1.8, seed + 40); boom.position.copy(target);
-    anim.missiles.push({ g, start, aim: target, to: target.clone(), shots, boom, jet: jetIdx, cur: -1 });
+    anim.missiles.push({ g, start, aim: target, to: target.clone(), shots, boom, jet: jetIdx, cur: -1, tip: 2.32 });   // tip: nose at local +2.9, scale 0.8
   };
   mkMissile(0, [-4.0, 17.5, -6.9], [{ t0: 5.3, fly: 1.2, boom: 0.65 }], 301);
   mkMissile(1, [2.2, 21.5, -0.5], [{ t0: 6.5, fly: 1.2, boom: 0.65 }], 331);
@@ -377,7 +386,7 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     g.scale.setScalar(0.85);
     g.position.copy(start); H.scene.add(g);
     const boom = makeExplosion(0.6, seed + 40);
-    anim.missiles.push({ g, start, aim, to: start.clone(), shots, boom, jet: null, cur: -1 });   // 'to' is raycast at launch in the driver, like the missiles
+    anim.missiles.push({ g, start, aim, to: start.clone(), shots, boom, jet: null, cur: -1, tip: 1.0625 });   // 'to' is raycast at launch in the driver, like the missiles; tip: nose at local +1.25, scale 0.85
   };
   mkShell([3.4, 1.4, 11.6], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601);
   mkShell([12.6, 1.4, -1.8], [3.5, 10, -6.6], [{ t0: 6.9, fly: 0.55, boom: 0.35 }, { t0: 8.2, fly: 0.55, boom: 0.35 }], 641);
@@ -492,7 +501,7 @@ if (!flags.TEST) {
         if (lt < 0 || lt >= sh.fly + sh.boom) continue;
         active = true;
         if (lt < sh.fly) {
-          if (m.cur !== si) { m.cur = si; m.boomed = false; if (m.jet != null && anim.jets) m.start.copy(anim.jets[m.jet].g.position); m.to.copy(meshHit(m.start, m.aim)); m.boom.position.copy(m.to); m.boom.rotation.y = Math.atan2(m.to.x, m.to.z + 3); aimAt(m.g, m.start, m.to); }
+          if (m.cur !== si) { m.cur = si; m.boomed = false; if (m.jet != null && anim.jets) m.start.copy(anim.jets[m.jet].g.position); const S = meshHit(m.start, m.aim), dir = m.aim.clone().sub(m.start).normalize(); m.boom.position.copy(S).addScaledVector(dir, -0.25); m.to.copy(S).addScaledVector(dir, -(0.25 + (m.tip || 0))); m.boom.rotation.y = Math.atan2(m.boom.position.x, m.boom.position.z + 3); aimAt(m.g, m.start, m.boom.position); }
           m.g.position.lerpVectors(m.start, m.to, lt / sh.fly); m.g.visible = true; if (m.boom) m.boom.visible = false;
         } else { if (!m.boomed) { m.boomed = true; lastHitT = tt; } m.cur = -1; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (lt - sh.fly) / sh.boom; m.boom.scale.setScalar(0.5 + k * 1.5); } }
         break;
@@ -517,20 +526,21 @@ if (!flags.TEST) {
     if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
-    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 21.3 - lt * 2.4 * breath; } });
+    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 15.1 - lt * 2.4 * breath; } });   // ring y is in upper-pivot space: 21.3 - 6.2
     // CHARGE-UP (both reviewers' P0, MAX picked it 2026-12-18): after the volley a quiet beat, then the
     // spines ignite one by one from tail tip to neck (9.0-10.4 s) while the monster crouches; the glow
     // holds through the breath and decays across the embers. Base glow is dim (0.55) so the wave reads.
     let maxLit = 0;
     (anim.spines || []).forEach((s) => { const lit = sstep(9.0 + s.ord * 1.05, 9.35 + s.ord * 1.05, cyc) * (1 - sstep(13.0, 15.4, cyc)); if (lit > maxLit) maxLit = lit; if (s.node.userData.setGlow) s.node.userData.setGlow(0.55 + lit * 3.0); const sc = 1 + lit * 0.12; s.node.scale.set(sc, sc, sc); });
-    // crouch WITHOUT sinking (GPT R04): the old whole-body -0.5 drop pushed the feet through the
-    // ground. The group origin sits at ground level, so a forward pitch around it reads as a crouch
-    // while the feet stay planted.
+    // crouch WITHOUT sinking (GPT R04 + R04-2): the old whole-body -0.5 drop pushed the feet through
+    // the ground, and even a ground-origin pitch would dip the toe end of the foot blocks. So the
+    // pitch AND the breathing bob act on the upper-body pivot only (anim.upper, hip height); the
+    // legs, feet, claws and tail are not children of it and stay exactly where they were built.
     const crouchK = sstep(8.9, 9.7, cyc) * (1 - sstep(10.5, 11.1, cyc));
-    monster.position.y = Math.sin(tt * 0.9) * 0.12;
+    if (anim.upper) { anim.upper.rotation.x = 0.05 * breath + 0.085 * crouchK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
     // weight: the monster flinches at each impact and leans into the breath (reviewers: it read as a figurine)
     let flinch = 0; { const d = tt - lastHitT; if (d > 0 && d < 0.4) flinch = (1 - d / 0.4) * Math.sin(d * 42); }
-    monster.rotation.z = 0.016 * flinch; monster.rotation.x = 0.05 * breath + 0.085 * crouchK;
+    monster.rotation.z = 0.016 * flinch;
     const fadeK = sstep(0.5, 0.97, openK);
     breathLight.intensity = breath * 3.4 * fadeK;
     chargeLight.intensity = maxLit * 2.6 * fadeK;
