@@ -130,7 +130,7 @@ const monster = new THREE.Group();
     const beamPts = (len, wid) => [[0, -wid], [len * 0.55, -wid * 0.72], [len, 0], [len * 0.55, wid * 0.72], [0, wid]];
     const beamCard = (len, wid, col, seed) => P3.makeCard(beamPts(len, wid), { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.3, blurPx: 4 }); } });
     const beam = new THREE.Group();
-    for (const [len, wid, col, sd] of [[10.5, 1.15, '#e8641e', 401], [8.2, 0.8, '#f59a23', 403], [5.6, 0.48, '#ffe9a8', 405]]) {
+    for (const [len, wid, col, sd] of [[15, 1.7, '#e8641e', 401], [11.5, 1.2, '#f59a23', 403], [8, 0.72, '#ffe9a8', 405]]) {
       const a = beamCard(len, wid, col, sd); a.rotation.y = -Math.PI / 2; beam.add(a);
       const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1); b.rotation.y = -Math.PI / 2; wrap.add(b); beam.add(wrap);
     }
@@ -156,7 +156,7 @@ const monster = new THREE.Group();
   // ROAAAR!! burst riding above the head
   const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
   const roar = P3.makeCard(burst, { ...cardOpts(), seed: 99, paint: (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.52}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.09; g.strokeStyle = '#221d16'; g.strokeText('ROAAAR!!', 0, 0); g.fillStyle = '#c8352a'; g.fillText('ROAAAR!!', 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.25, blurPx: 5 }); } });
-  roar.position.set(2.2, 23.2, 1.6); roar.rotation.z = -0.1; monster.add(roar); anim.roar = roar; roar.visible = false;
+  roar.position.set(2.2, 24.4, 1.6); roar.rotation.z = -0.1; monster.add(roar); anim.roar = roar; roar.visible = false;
 }
 place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
 H.spots.kaiju = [0, -3, 10, 36];
@@ -230,13 +230,20 @@ sfx('RATATAT', 2.2, 19.5, 1.5, 0.5, 0.9);
 
 const carPaint = (col) => (P) => { P.fill(col); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#2c3840', 0.9); g.fillRect(box.x0 + box.w * 0.18, box.y0 + box.h * 0.52, box.w * 0.64, box.h * 0.3); }); P.innerShade('#1c1a14', { alpha: 0.35, blurPx: 3 }); };
 const carCols = ['#7a4a3a', '#4a5d75', '#8c8578', '#5d7050', '#a03a30'];
+const carGroup = (ci, seed) => {
+  const g = new THREE.Group();
+  g.add(block(1.8, 3.4, 0.82, { wall: carPaint(carCols[ci]), roof: carPaint(carCols[ci]) }, seed));
+  const cabin = block(1.5, 1.8, 0.55, { wall: (P) => { P.fill('#2e3138'); P.innerShade('#101216', { alpha: 0.4, blurPx: 3 }); }, roof: (P) => { P.fill(carCols[ci]); P.innerShade(P2.shade(carCols[ci], -0.3), { alpha: 0.35, blurPx: 3 }); } }, seed + 5);
+  cabin.position.set(0, 0.82, -0.15); g.add(cabin);
+  return g;
+};
 for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16, 6.5, -1.5, 1]]) {
-  place(block(1.8, 3.4, 0.62, { wall: carPaint(carCols[ci]), roof: carPaint(carCols[ci]) }, 220 + ci), 0.7, cx, cz, cyaw);
+  place(carGroup(ci, 220 + ci), 1.4, cx, cz, cyaw);
 }
 // moving traffic on the avenue: added straight to the scene, driven by the step hook
 {
   const mkCar = (ci, lane, speed, x0) => {
-    const g = block(1.8, 3.4, 0.62, { wall: carPaint(carCols[ci]), roof: carPaint(carCols[ci]) }, 230 + ci);
+    const g = carGroup(ci, 230 + ci);
     g.rotation.y = lane > 0 ? Math.PI / 2 : -Math.PI / 2;
     g.position.set(x0, 0, lane > 0 ? 11.3 : 14.9);
     H.scene.add(g); anim.cars.push({ g, v: speed * lane, x0 });
@@ -306,8 +313,8 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     g.scale.setScalar(1.15); H.scene.add(g); return g;
   };
   anim.jets = [
-    { g: mkJet(701), r: 25, h: 30, speed: 0.22, dir: 1, phase: 0 },
-    { g: mkJet(721), r: 29, h: 34, speed: 0.16, dir: -1, phase: 2.5 },
+    { g: mkJet(701), r: 25, h: 24, speed: 0.22, dir: 1, phase: 0 },
+    { g: mkJet(721), r: 29, h: 27, speed: 0.16, dir: -1, phase: 2.5 },
   ];
 }
 
@@ -326,20 +333,13 @@ anim.searchlights = [];
     H.lamp(from[0], from[1], from[2], 1.6, 16);
     anim.searchlights.push({ g, y: g.rotation.y, z: g.rotation.z, ph: seed * 0.37 });
   };
-  beamOf([-32, 16.4, -22], [0, 14, -3], 901);
-  beamOf([38, 17.5, -24], [0, 18, -3], 921);
-  beamOf([15, 0.8, 17], [0, 12, -3], 941);
+  beamOf([-32, 16.4, -22], [0, 13.5, -3], 901);
+  beamOf([38, 17.5, -24], [0, 15, -3], 921);
+  beamOf([27, 15.2, -19], [0, 12.5, -3], 941);
 }
 
-// ---------- falling silhouettes + extra rubble (review notes: more drama, fewer empty spots) ----------
-anim.fallers = [];
+// ---------- extra rubble (review notes: fewer empty spots) ----------
 {
-  const personPts = [[-0.14, 0.52], [0.14, 0.52], [0.2, 0.06], [0.44, -0.3], [0.31, -0.44], [0.09, -0.13], [0.14, -0.78], [0.0, -0.8], [-0.09, -0.22], [-0.31, -0.52], [-0.44, -0.4], [-0.19, 0.03]];
-  const faller = (x, y, z, period, off, seed) => {
-    const c = P3.makeCard(personPts, { ...cardOpts(), seed, paint: (P) => { P.fill('#3d3830'); P.innerShade('#17140f', { alpha: 0.4, blurPx: 2 }); } });
-    c.position.set(x, y, z); H.scene.add(c); anim.fallers.push({ c, x, y, z, period, off });
-  };
-  faller(-13.5, 17, -7, 4.5, 0, 801); faller(23, 19, -13, 5.2, 1.8, 811); faller(-6, 15, -13, 4.8, 3.1, 821);
   const shardPaint = (P) => { P.fill('#8d8577'); P.marks('speckle', { color: 'rgba(60,55,45,0.35)', alpha: 0.3, size: 0.06 }); P.innerShade('#4c463c', { alpha: 0.35, blurPx: 3 }); };
   const shards = [[[0, 0], [2.6, 0.2], [1.4, 1.5], [0.3, 0.9]], [[0, 0], [1.9, 0.1], [0.9, 2.1]]];
   place(P3.makeCard(shards[0], { ...cardOpts(), seed: 831, paint: shardPaint }), 1, 12.5, 5.5, 0.7);
@@ -373,7 +373,6 @@ if (!flags.TEST) {
       else if (p < BOOM) { m.launched = false; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (p - FLY) / (BOOM - FLY); m.boom.scale.setScalar(0.5 + k * 1.5); } }
       else { m.launched = false; m.g.visible = false; if (m.boom) m.boom.visible = false; }
     }
-    for (const f of anim.fallers || []) { const p = ((tt + f.off) % f.period) / f.period; f.c.position.set(f.x + Math.sin(tt * 2.1 + f.off) * 0.3, f.y - p * 7.5, f.z); f.c.rotation.z = Math.sin(tt * 3 + f.off) * 0.5; f.c.rotation.y = Math.sin(tt * 0.7 + f.off) * 0.6; }
     for (const j of anim.jets || []) {
       const a = j.phase + tt * j.speed * j.dir;
       const px = Math.cos(a) * j.r, pz = -6 + Math.sin(a) * j.r * 0.72;
@@ -381,13 +380,14 @@ if (!flags.TEST) {
       j.g.position.set(px, j.h + Math.sin(tt * 0.7 + j.phase) * 0.8, pz);
       j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
     }
-    for (const s of anim.searchlights || []) { s.g.rotation.y = s.y + Math.sin(tt * 0.45 + s.ph) * 0.05; s.g.rotation.z = s.z + Math.cos(tt * 0.37 + s.ph) * 0.035; }
+    for (const s of anim.searchlights || []) { s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
     anim.flashes.forEach((f, i) => { f.visible = live && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
     anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7), 1); });
     const cyc = tt % 10, raise = sstep(1.5, 2.5, cyc) - sstep(4.3, 5.3, cyc);
-    if (anim.head) anim.head.rotation.x = -0.38 * raise;
+    const breath = sstep(2.45, 2.85, cyc) * (1 - sstep(4.05, 4.45, cyc));
+    if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
-    if (anim.roar) { const on = cyc > 1.8 && cyc < 4.4; anim.roar.visible = on; if (on) anim.roar.scale.setScalar(0.7 + 0.3 * Math.min(1, (cyc - 1.8) / 0.25)); }
+    if (anim.roar) { const on = cyc > 1.8 && cyc < 4.4; anim.roar.visible = on; if (on) anim.roar.scale.setScalar(0.95 + 0.5 * Math.min(1, (cyc - 1.8) / 0.25)); }
     monster.position.y = Math.sin(tt * 0.9) * 0.12;
     if (anim.beam) { const on = cyc > 2.5 && cyc < 4.3; anim.beam.visible = on; if (on) { const grow = Math.min(1, (cyc - 2.5) / 0.3) * (1 - sstep(4.0, 4.3, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
