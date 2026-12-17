@@ -1,0 +1,256 @@
+// papercraft: kaiju city - a giant monster vs the army in a paper city (diorama, no hero)
+// Same kit as the harbour scene: harness.js as-is (plus the local pinch patch), all pieces drawn for this brief.
+// BRIEF  a paper waterfront city under attack: a huge dark monster with glowing blue back spines roars at centre,
+//        towers burn and lean, tanks fire from the avenue, missiles streak in, tiny people flee.
+// PALETTE concrete #b3a58c, asphalt #4c463f, river #39657f, skin #4c5548 / belly #cfc4a5,
+//        spine #37b6ff core #dff4ff, flame #e8641e / #f59a23 / #ffd94d, olive #5a6136, rubble #8d8578
+import * as THREE from 'three';
+import * as P2 from 'papercraft/lib/paperkit-2d.js';
+import * as P3 from 'papercraft/lib/paperkit-3d.js';
+import { createLife } from 'papercraft/lib/paper-life.js';
+import { createHarness } from './harness.js';
+
+const C = {
+  concrete: '#b3a58c', concrete2: '#aa9c80', walk: '#cbbd9d', asphalt: '#4c463f', asphalt2: '#575046',
+  river: '#39657f', riverDeep: '#2c5069', skin: '#55614d', skinDark: '#424a38', belly: '#cfc4a5',
+  spine: '#37b6ff', spineCore: '#dff4ff', towerA: '#9aa0a4', towerB: '#8b9096', towerC: '#a8a9a0',
+  glass: '#5d7d8c', lit: '#ffd98a', olive: '#5a6136', oliveDark: '#454b2a', rubble: '#8d8578', ink: '#2e2a24',
+};
+const H = createHarness({ ground: C.concrete, view: { pitch: 43, dist: 96, target: [0, 7, -4] }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });
+const { flags } = H;
+const D = P2.draw2;
+let rnd = P2.rng(4242);
+const between = (a, b) => a + rnd() * (b - a);
+const mound = (w, h, lobes = 7, depth = 0.18) => P2.shape.mound(rnd, { w, h, lobes, depth });
+const popup = (pts, paint, o = {}) => H.popup(pts, paint, o);
+const cardOpts = () => ({ paper: H.paper });
+
+// a centred block (prismFold box): origin at footprint centre, base y=0, front faces +z
+const block = (w, d, h, paints, seed = 1) => {
+  const inner = P3.prismFold([[0, 0], [w, 0], [w, -d], [0, -d]], { h, roof: 'flat', paper: H.paper, seed, paints, print: {} });
+  const g = new THREE.Group(); inner.position.z = d / 2; g.add(inner); return g;
+};
+const place = (node, height, x, z, yaw = 0, extra = {}) => popup(null, null, { node, height, x, z, yaw, ...extra });
+
+// ---------- printed ground: river, streets, plaza rubble ----------
+H.printGround(({ g, ppu, X, Z, rnd, washes, torn, drifts }) => {
+  washes([C.concrete, C.concrete2, '#bcb096', C.concrete]);
+  const rect = (x0, z0, x1, z1, col, edge = 'rgba(0,0,0,0)') => torn([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], col, edge);
+  // river across the back, with a lighter torn bank
+  rect(-48, -42, 48, -27.5, C.riverDeep);
+  rect(-48, -40.5, 48, -29, C.river, 'rgba(240,246,250,0.25)');
+  for (let k = 0, n = 130; k < n; k++) {
+    const x = -46 + rnd() * 92, z = -39.5 + rnd() * 9.5, l = (0.6 + rnd() * 1.3) * ppu;
+    g.strokeStyle = P2.rgba('#cfe4ee', 0.5); g.lineWidth = 0.09 * ppu;
+    g.beginPath(); g.moveTo(X(x) - l / 2, Z(z)); g.quadraticCurveTo(X(x), Z(z) - 0.1 * ppu, X(x) + l / 2, Z(z)); g.stroke();
+  }
+  rect(-48, -27.5, 48, -26.2, C.walk);   // far bank promenade
+  // streets: foreground avenue, two side streets, one mid street behind the plaza
+  rect(-48, 9, 48, 17, C.asphalt);
+  rect(-20, -26, -14, 17, C.asphalt2);
+  rect(13, -26, 19, 17, C.asphalt2);
+  rect(-48, -14, 48, -8, C.asphalt);
+  rect(-48, 8.2, 48, 9, C.walk); rect(-48, 17, 48, 17.8, C.walk);   // avenue sidewalks
+  // lane dashes on the avenue
+  g.fillStyle = P2.rgba('#e8dfc2', 0.75);
+  for (let x = -46; x < 47; x += 4.2) { if (Math.abs(x + 17) < 3.4 || Math.abs(x - 16) < 3.4) continue; g.fillRect(X(x), Z(13.1), 1.7 * ppu, 0.16 * ppu); }
+  // crosswalks at both intersections
+  for (const cx of [-17, 16]) for (let i = 0; i < 5; i++) g.fillRect(X(cx - 1.9 + i * 0.85), Z(16.6), 0.45 * ppu, 6.6 * ppu);
+  // the smashed plaza under the monster: grey rubble wash + cracks
+  torn([[ -13, 6], [11, 6], [14, -7], [4, -12], [-10, -11], [-14, -3]], '#9a917f', 'rgba(60,50,35,0.25)');
+  g.strokeStyle = P2.rgba('#4a4234', 0.55); g.lineWidth = 0.07 * ppu;
+  for (let k = 0; k < 9; k++) { const a = rnd() * Math.PI * 2, r0 = 2 + rnd() * 3; g.beginPath(); g.moveTo(X(Math.cos(a) * r0), Z(-2 + Math.sin(a) * r0)); g.lineTo(X(Math.cos(a) * (r0 + 3 + rnd() * 4)), Z(-2 + Math.sin(a) * (r0 + 3 + rnd() * 4))); g.stroke(); }
+  drifts((x, y) => { g.fillStyle = P2.rgba(rnd() < 0.5 ? '#8d8578' : '#c9bda2', 0.5); g.beginPath(); g.ellipse(x, y, 1.8, 1.2, rnd() * 3, 0, 7); g.fill(); });
+});
+
+// ---------- shared paints ----------
+const skinPaint = (base = C.skin, belly = false) => (P) => {
+  P.fill(base);
+  P.marks('dot', { color: P2.shade(base, -0.4), alpha: 0.5, size: 0.05, density: 0.85 });
+  P.marks('tick', { color: P2.shade(base, 0.22), alpha: 0.4, size: 0.06, angle: 0.5 });
+  if (belly) P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba(C.belly, 0.92); const rows = 6; for (let i = 0; i < rows; i++) g.fillRect(box.x0 - 1, box.y0 + box.h * (0.06 + i * 0.15), box.w + 2, box.h * 0.085); });
+  P.innerShade(P2.shade(base, -0.55), { alpha: 0.4, blurPx: 7 });
+};
+const towerPaint = (base, seed, { broken = false } = {}) => (P) => {
+  const r = P2.rng(seed);
+  P.fill(base);
+  P.draw(() => { const { box, g } = P; const cw = box.w / Math.max(3, Math.round(box.w / 0.85)), ch = box.h / Math.max(4, Math.round(box.h / 1.15));
+    for (let y = box.y0 + ch * 0.6; y < box.y1 - ch * 0.4; y += ch) for (let x = box.x0 + cw * 0.5; x < box.x1 - cw * 0.4; x += cw) {
+      const t = r(); g.fillStyle = t < 0.3 ? P2.rgba(C.lit, 0.95) : t < 0.62 ? P2.rgba(C.glass, 0.9) : P2.rgba('#3c4147', 0.9);
+      g.fillRect(x, y, cw * 0.55, ch * 0.52);
+    }
+    if (broken) { g.fillStyle = P2.rgba('#33302b', 0.85); g.beginPath(); g.moveTo(box.x0 - 1, box.y1); g.lineTo(box.x0 + box.w * 0.3, box.y1 - box.h * 0.1); g.lineTo(box.x0 + box.w * 0.52, box.y1 - box.h * 0.02); g.lineTo(box.x0 + box.w * 0.78, box.y1 - box.h * 0.13); g.lineTo(box.x1 + 1, box.y1); g.closePath(); g.fill(); }
+  });
+  P.innerShade(P2.shade(base, -0.5), { alpha: 0.35, blurPx: 6 });
+};
+const roofPaint = (base) => (P) => { P.fill(P2.shade(base, -0.25)); P.marks('dot', { color: P2.shade(base, -0.5), alpha: 0.4, size: 0.05, density: 0.5 }); };
+const rubblePaint = (P) => { P.gradient(P2.shade(C.rubble, 0.1), P2.shade(C.rubble, -0.18), 0.5); P.marks('dot', { color: P2.shade(C.rubble, -0.45), alpha: 0.5, size: 0.05, density: 0.7 }); P.innerShade(P2.shade(C.rubble, -0.55), { alpha: 0.4, blurPx: 6 }); };
+const rubble = () => [P2.roughen(mound(between(3, 5), between(1.4, 2.4), 5, 0.12), rnd), rubblePaint];
+
+// ---------- the monster ----------
+const monster = new THREE.Group();
+{
+  const skin = skinPaint(), skinBelly = skinPaint(C.skin, true), dark = skinPaint(C.skinDark);
+  const add = (node, x, y, z, rx = 0, ry = 0, rz = 0) => { node.position.set(x, y, z); node.rotation.set(rx, ry, rz); monster.add(node); return node; };
+  // legs + feet (front = +z)
+  for (const s of [1, -1]) {
+    add(block(3.6, 4.0, 6.5, { wall: skin, roof: dark }, 11 + s), s * 2.7, 0, 0);
+    add(block(4.0, 5.6, 1.3, { wall: dark, roof: dark }, 21 + s), s * 2.7, 0, 0.9);
+    for (let t = 0; t < 3; t++) {   // toe claws: small white triangles at the foot front
+      const claw = P3.makeCard([[-0.42, 0], [0.42, 0], [0, 1.15]], { ...cardOpts(), seed: 31 + t, paint: (P) => { P.fill('#e9e2cf'); P.innerShade('#8a7c5c', { alpha: 0.4, blurPx: 3 }); } });
+      claw.position.set(s * 2.7 + (t - 1) * 1.25, 0.1, 3.75); claw.rotation.x = -0.5; monster.add(claw);
+    }
+  }
+  add(block(8.2, 5.6, 5.0, { wall: skin, roof: skin }, 41), 0, 6.5, -0.3);                       // hips
+  const torso = add(block(9.2, 6.2, 7.5, { wall: [skinBelly, skin, skin, skin], roof: skin }, 43), 0, 11.5, 0); torso.rotation.x = 0.07;  // torso, belly plates on the front wall
+  // arms hanging at the sides
+  for (const s of [1, -1]) {
+    const arm = new THREE.Group(); arm.position.set(s * 5.1, 17.6, 0.4); arm.rotation.z = s * 0.16; monster.add(arm);
+    const up = block(1.9, 2.1, 4.6, { wall: skin, roof: dark }, 51 + s); up.position.y = -4.6; arm.add(up);
+    const fore = block(1.5, 1.7, 3.6, { wall: skin, roof: dark }, 53 + s); fore.position.set(0, -8.0, 0.5); fore.rotation.x = 0.25; arm.add(fore);
+    for (let t = 0; t < 3; t++) { const claw = P3.makeCard([[-0.3, 0], [0.3, 0], [0, 0.95]], { ...cardOpts(), seed: 57 + t, paint: (P) => P.fill('#ded5bd') }); claw.position.set((t - 1) * 0.55, -9.6, 0.9); claw.rotation.x = 0.9; arm.add(claw); }
+  }
+  // head + open jaw
+  const headSide = (P) => { P.fill(C.skin); P.marks('dot', { color: P2.shade(C.skin, -0.4), alpha: 0.5, size: 0.05, density: 0.7 }); P.draw(() => { const { box, g } = P; g.fillStyle = '#ffd94d'; g.beginPath(); g.arc(box.x0 + box.w * 0.55, box.y0 + box.h * 0.58, box.w * 0.05, 0, 7); g.fill(); g.fillStyle = '#14120e'; g.beginPath(); g.arc(box.x0 + box.w * 0.55, box.y0 + box.h * 0.58, box.w * 0.022, 0, 7); g.fill(); g.fillStyle = P2.rgba(C.skinDark, 0.8); g.fillRect(box.x0 + box.w * 0.3, box.y0 + box.h * 0.68, box.w * 0.5, box.h * 0.09); }); P.innerShade('#20241a', { alpha: 0.4, blurPx: 5 }); };
+  const headPaints = {
+    wall: [
+      (P) => { P.fill(C.skin); P.marks('dot', { color: P2.shade(C.skin, -0.4), alpha: 0.5, size: 0.05, density: 0.7 }); P.draw(() => { const { box, g } = P; g.fillStyle = '#e9e2cf'; const n = 7; for (let i = 0; i < n; i++) { const x = box.x0 + box.w * (0.1 + i * 0.125); g.beginPath(); g.moveTo(x, box.y0); g.lineTo(x + box.w * 0.055, box.y0); g.lineTo(x + box.w * 0.027, box.y0 + box.h * 0.2); g.closePath(); g.fill(); } g.fillStyle = P2.rgba('#1e1c16', 0.9); g.beginPath(); g.arc(box.x0 + box.w * 0.3, box.y0 + box.h * 0.68, box.w * 0.045, 0, 7); g.arc(box.x0 + box.w * 0.7, box.y0 + box.h * 0.68, box.w * 0.045, 0, 7); g.fill(); }); P.innerShade('#20241a', { alpha: 0.4, blurPx: 5 }); },
+      headSide, skin, headSide,
+    ],
+    roof: dark,
+  };
+  add(block(5.0, 5.4, 3.4, headPaints, 61), 0, 19.2, 1.3);
+  const jawPaint = (P) => { P.fill(C.skinDark); P.draw(() => { const { box, g } = P; g.fillStyle = '#a04a3a'; g.fillRect(box.x0 + 2, box.y0 + 2, box.w - 4, box.h - 4); g.fillStyle = '#e9e2cf'; const n = 6; for (let i = 0; i < n; i++) { const x = box.x0 + box.w * (0.12 + i * 0.13); g.beginPath(); g.moveTo(x, box.y1); g.lineTo(x + box.w * 0.05, box.y1); g.lineTo(x + box.w * 0.025, box.y1 - box.h * 0.3); g.closePath(); g.fill(); } }); };
+  const jaw = add(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63), 0, 18.6, 1.8); jaw.rotation.x = 0.55;
+  // glowing back spines: big on the torso, shrinking down the tail
+  const spinePaint = (P) => { P.gradient('#9fdcff', '#0f6fd0', 0.5); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#eaf7ff', 0.85); g.beginPath(); g.moveTo(box.x0 + box.w * 0.45, box.y0); g.lineTo(box.x0 + box.w * 0.55, box.y0); g.lineTo(box.x0 + box.w * 0.5, box.y1 - box.h * 0.08); g.closePath(); g.fill(); }); P.innerShade('#0b4f86', { alpha: 0.4, blurPx: 4 }); };
+  const spine = (w, h, x, y, z, tilt = 0) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 71 + Math.round(x * 10 + y), paint: spinePaint, glowColor: '#7fd4ff', glow: 2.6 }); m.position.set(x, y, z); m.rotation.y = Math.PI / 2; m.rotation.z = tilt; monster.add(m); };
+  spine(2.8, 5.4, 0, 17.5, -3.8, -0.15); spine(2.5, 4.6, 0, 14.0, -3.85, -0.1); spine(2.2, 3.9, 0, 10.6, -3.75, -0.05);
+  spine(1.9, 3.1, 0, 7.6, -3.3, 0); spine(1.6, 2.5, 0, 5.2, -3.5, 0.05);
+  // side rows angled outward, so the blue fan reads from the front too
+  const spineSide = (w, h, sx, y, z) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 75 + Math.round(y * 3 + sx), paint: spinePaint, glowColor: '#7fd4ff', glow: 2.6 }); m.position.set(sx, y, z); m.rotation.y = Math.PI / 2 - Math.sign(sx) * 0.85; monster.add(m); };
+  spineSide(2.4, 5.2, 3.4, 17.6, -3.6); spineSide(2.4, 5.2, -3.4, 17.6, -3.6);
+  spineSide(2.1, 4.4, 3.5, 14.4, -3.65); spineSide(2.1, 4.4, -3.5, 14.4, -3.65);
+  spineSide(1.8, 3.6, 3.5, 11.2, -3.6); spineSide(1.8, 3.6, -3.5, 11.2, -3.6);
+  // tail: shrinking segments curving away to the left-back, spines on top
+  const tailSegs = [[0, -5.5, 0, 3.4, 4.6], [-2.6, -9.3, 0.5, 2.9, 4.0], [-6.2, -12.2, 0.9, 2.4, 3.4], [-10.6, -13.8, 1.25, 1.9, 2.8], [-15.2, -14.4, 1.5, 1.4, 2.2]];
+  for (const [tx, tz, tyaw, th, ts] of tailSegs) {
+    const seg = block(ts, ts + 0.7, th, { wall: skin, roof: skin }, 81 + Math.round(-tz)); seg.position.set(tx, 0, tz); seg.rotation.y = tyaw; monster.add(seg);
+    const sm = P3.makeCard([[-ts * 0.26, 0], [ts * 0.26, 0], [0, th * 0.52]], { ...cardOpts(), seed: 91 + Math.round(-tz), paint: spinePaint, glowColor: '#7fd4ff', glow: 2.2 });
+    sm.position.set(tx, th - 0.1, tz); sm.rotation.y = Math.PI / 2 + tyaw; monster.add(sm);
+  }
+  // ROAAAR!! burst riding above the head
+  const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
+  const roar = P3.makeCard(burst, { ...cardOpts(), seed: 99, paint: (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.52}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.09; g.strokeStyle = '#221d16'; g.strokeText('ROAAAR!!', 0, 0); g.fillStyle = '#c8352a'; g.fillText('ROAAAR!!', 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.25, blurPx: 5 }); } });
+  roar.position.set(2.2, 23.2, 1.6); roar.rotation.z = -0.1; monster.add(roar);
+}
+place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
+H.spots.kaiju = [0, -3, 10, 36];
+
+// ---------- towers ----------
+const tower = (x, z, h, base, seed, o = {}) => {
+  const paints = { wall: towerPaint(base, seed, o), roof: roofPaint(base) };
+  const node = block(o.w || 7, o.d || 7, h, paints, seed);
+  const g = new THREE.Group(); g.add(node); if (o.lean) { node.rotation.z = o.lean; node.position.y = -h * Math.abs(o.lean) * 0.4; }
+  place(g, h, x, z, o.yaw || 0);
+  return g;
+};
+tower(-32, -22, 14, C.towerA, 101); tower(-13, -24, 11, C.towerB, 103); tower(8, -25, 16, C.towerA, 105);
+tower(20, -23, 12, C.towerC, 107); tower(38, -24, 15, C.towerB, 109); tower(-36, -6, 12, C.towerC, 111);
+tower(-38, 6, 10, C.towerA, 113); tower(36, -4, 13, C.towerA, 115); tower(40, 8, 11, C.towerB, 117);
+tower(-28, -1, 9, C.towerB, 119); tower(30, 3, 9, C.towerC, 121);
+tower(27, -19, 13, C.towerB, 123, { broken: true, lean: 0.07 });   // damaged, leaning
+H.spots.city = [27, -19, 0, 22];
+
+// the burning tower: flames attached at its roof, paper smoke climbing
+const burnPos = [-24, -18], burnH = 15;
+{
+  const tg = new THREE.Group();
+  tg.add(block(7, 7, burnH, { wall: towerPaint(C.towerA, 131, { broken: true }), roof: roofPaint(C.towerA) }, 131));
+  const flamePts = (w, h) => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push([-Math.sin(t * Math.PI) * w * (1 - t * 0.55) - w * 0.12 * Math.sin(t * 9), t * h]); } for (let i = 10; i >= 0; i--) { const t = i / 10; p.push([Math.sin(t * Math.PI) * w * (1 - t * 0.55) * 0.8, t * h]); } return p; };
+  const flame = (w, h, col) => P3.makeCard(flamePts(w, h), { ...cardOpts(), seed: 141 + Math.round(w * 10), paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.35, blurPx: 4 }); } });
+  for (const [fx, fz, s] of [[-1.6, 0.4, 1], [1.4, -0.8, 0.8], [0.2, 1.6, 0.65]]) {
+    const f1 = flame(1.7 * s, 3.6 * s, '#e8641e'); f1.position.set(fx, burnH - 0.2, fz); tg.add(f1);
+    const f2 = flame(1.1 * s, 2.5 * s, '#f59a23'); f2.position.set(fx, burnH - 0.1, fz + 0.15); tg.add(f2);
+    const f3 = flame(0.6 * s, 1.5 * s, '#ffd94d'); f3.position.set(fx, burnH, fz + 0.3); tg.add(f3);
+    const fx2 = flame(1.7 * s, 3.6 * s, '#e8641e'); fx2.position.set(fx, burnH - 0.2, fz); fx2.rotation.y = Math.PI / 2; tg.add(fx2);
+  }
+  place(tg, burnH + 3, burnPos[0], burnPos[1], 0.2);
+  H.lamp(burnPos[0], burnH + 2, burnPos[1] + 2, 1.4, 16);
+}
+// smoke mounds climbing from the burning tower (attached to a wrapper at the tower)
+{
+  const smokePaint = (sh) => (P) => { P.gradient(P2.rgba('#6a6258', sh), P2.rgba('#57524a', sh), 0.4); P.marks('dot', { color: 'rgba(40,36,30,0.35)', alpha: 0.4, size: 0.06, density: 0.6 }); P.innerShade('rgba(30,26,20,0.5)', { alpha: 0.35, blurPx: 8 }); };
+  const sg = new THREE.Group();
+  const puffsAt = [[0, burnH - 0.5, 0, 6.5], [1.8, burnH + 2.6, -0.6, 8], [4.2, burnH + 5.6, -1.2, 9.5], [7.5, burnH + 8.6, -1.8, 11]];
+  for (const [px, py, pz, w] of puffsAt) { const m = P3.makeCard(P2.shape.mound(P2.rng(200 + px), { w, h: w * 0.52, lobes: 8, depth: 0.2 }), { ...cardOpts(), seed: 160 + px, paint: smokePaint(0.96) }); m.position.set(px, py, pz); sg.add(m); }
+  const node = new THREE.Group(); node.add(sg);
+  popup(null, null, { node, height: 1, x: burnPos[0], z: burnPos[1], yaw: 0 });
+}
+
+// rubble piles: at the monster's feet, the collapsed corner, along the avenue
+for (let k = 0; k < 7; k++) popup(...rubble(), { x: between(-9, 10), z: between(-8, 4), yaw: rnd() * 3, scale: between(0.9, 1.5) });
+for (let k = 0; k < 4; k++) popup(...rubble(), { x: 27 + between(-5, 5), z: -19 + between(-4, 5), yaw: rnd() * 3, scale: between(1, 1.7) });
+for (let k = 0; k < 4; k++) popup(...rubble(), { x: between(-40, 40), z: between(10, 16), yaw: rnd() * 3, scale: between(0.6, 1) });
+
+// ---------- tanks, cars, people ----------
+const olivePaint = (P) => { P.fill(C.olive); P.marks('stripe', { color: P2.rgba(C.oliveDark, 0.6), alpha: 0.4, size: 0.09 }); P.innerShade('#232a12', { alpha: 0.4, blurPx: 4 }); };
+const tank = (x, z, yaw, firing = false) => {
+  const g = new THREE.Group();
+  const hull = block(2.5, 3.4, 0.7, { wall: olivePaint, roof: olivePaint }, 201); hull.position.z = -0.4; g.add(hull);
+  const tur = block(1.5, 1.7, 0.55, { wall: olivePaint, roof: olivePaint }, 203); tur.position.set(0, 0.7, -0.5); g.add(tur);
+  const barrel = block(0.34, 2.1, 0.34, { wall: olivePaint, roof: olivePaint }, 205); barrel.rotation.x = -Math.PI / 2; barrel.position.set(0, 1.05, -1.6); g.add(barrel);
+  if (firing) { const star = []; for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, r = i % 2 ? 0.45 : 1.05; star.push([Math.cos(a) * r, Math.sin(a) * r + 1]); }
+    const flash = P3.makeCard(star, { ...cardOpts(), seed: 207, paint: (P) => { P.fill('#ffd94d'); P.innerShade('#e8641e', { alpha: 0.5, blurPx: 3 }); }, glowColor: '#ffc45a', glow: 2.4 });
+    flash.position.set(0, 0.35, -3.6); g.add(flash); }
+  place(g, 1.6, x, z, yaw);
+};
+tank(-9, 14.2, 0.15); tank(3, 15.2, -0.1, true); tank(11.5, 13.6, 0.3); tank(-17, 1, 1.35); tank(16.2, -1.5, -1.3, true);
+const sfx = (text, w, x, z, yaw, s = 1) => {
+  const burst = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, r = i % 2 ? 0.85 : 1; burst.push([Math.cos(a) * w * r, Math.sin(a) * w * 0.52 * r + w * 0.52]); }
+  popup(burst, (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.5}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.08; g.strokeStyle = '#221d16'; g.strokeText(text, 0, 0); g.fillStyle = '#2e2a24'; g.fillText(text, 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.2, blurPx: 4 }); }, { x, z, yaw, scale: s });
+};
+sfx('BLAM!', 2.6, 6.5, 16.8, -0.2, 1.1);
+sfx('RATATAT', 2.2, 19.5, 1.5, 0.5, 0.9);
+
+const carPaint = (col) => (P) => { P.fill(col); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#2c3840', 0.9); g.fillRect(box.x0 + box.w * 0.18, box.y0 + box.h * 0.52, box.w * 0.64, box.h * 0.3); }); P.innerShade('#1c1a14', { alpha: 0.35, blurPx: 3 }); };
+const carCols = ['#7a4a3a', '#4a5d75', '#8c8578', '#5d7050', '#a03a30'];
+for (const [cx, cz, cyaw, ci] of [[-24, 12.5, 1.62, 0], [-6, 10.8, 1.5, 1], [22, 14.8, 1.45, 2], [30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16, 6.5, -1.5, 1]]) {
+  place(block(1.8, 3.4, 0.62, { wall: carPaint(carCols[ci]), roof: carPaint(carCols[ci]) }, 220 + ci), 0.7, cx, cz, cyaw);
+}
+// tiny fleeing people on the avenue and sidewalks: body card with the head painted on
+const personCard = [P2.roughen([[-0.17, 0], [0.17, 0], [0.12, 0.38], [0.09, 0.5], [-0.09, 0.5], [-0.12, 0.38]], rnd), (P) => { P.fill('#33302c'); P.draw(() => { const { box, g } = P; g.fillStyle = '#33302c'; g.beginPath(); g.arc((box.x0 + box.x1) / 2, box.y1 - box.h * 0.06, box.w * 0.17, 0, 7); g.fill(); }); }];
+for (let k = 0; k < 16; k++) {
+  const onAve = k < 11;
+  const x = onAve ? between(-34, 36) : (rnd() < 0.5 ? between(-19.5, -14.5) : between(13.5, 18.5));
+  const z = onAve ? between(9.6, 16.6) : between(-6, 6);
+  if (Math.abs(x) < 6 && z > 8) continue;
+  popup(...personCard, { x, z, yaw: between(-0.7, 0.7) + (z > 12 ? 0 : Math.PI), scale: between(0.85, 1.1) });
+}
+
+// ---------- missiles (fixed in the air, added straight to the scene) ----------
+{
+  const mkMissile = (x, y, z, ry, rz) => {
+    const g = new THREE.Group();
+    const body = P3.makeCard([[-2.6, -0.3], [1.9, -0.3], [2.9, 0], [1.9, 0.3], [-2.6, 0.3], [-3.1, 0.62], [-3.3, 0], [-3.1, -0.62]], { ...cardOpts(), seed: 301 + x, paint: (P) => { P.fill('#e8e2d2'); P.draw(() => { const { box, g: gg } = P; gg.fillStyle = '#e8641e'; gg.beginPath(); gg.moveTo(box.x0 + box.w * 0.78, box.y0); gg.lineTo(box.x1, (box.y0 + box.y1) / 2); gg.lineTo(box.x0 + box.w * 0.78, box.y1); gg.closePath(); gg.fill(); }); P.innerShade('#8a7c5c', { alpha: 0.3, blurPx: 3 }); } });
+    g.add(body);
+    const trail = P3.makeCard(P2.shape.mound(P2.rng(320 + x), { w: 7.5, h: 1.15, lobes: 9, depth: 0.3 }), { ...cardOpts(), seed: 330 + x, paint: (P) => { P.gradient('rgba(238,232,216,0.95)', 'rgba(238,232,216,0.55)', 0.1); P.innerShade('rgba(120,110,90,0.4)', { alpha: 0.3, blurPx: 5 }); } });
+    trail.position.set(-6.6, -0.55, -0.06); g.add(trail);
+    g.position.set(x, y, z); g.rotation.set(0, ry, rz); H.scene.add(g);
+  };
+  mkMissile(-16, 15.5, -6, 0.15, -0.5);
+  mkMissile(19, 18.5, -10, -0.2, 0.55);
+  mkMissile(17, 12.5, 3, -0.3, 0.42);
+}
+
+// ---------- life: smoke from the burning tower, dust at the feet ----------
+if (!flags.TEST) {
+  const life = createLife({ scene: H.scene, camera: H.camera, heroHeight: H.heroHeight, seed: 12, wind: [0.9, 0.25] });
+  life.puffs({ at: [[burnPos[0], burnH + 0.6, burnPos[1]]], perEmitter: 5, life: 5.5, rise: 0.55, size: [0.7, 1.6], colors: ['#6a6258', '#7d766a', '#57524a'] });
+  life.cloudShadows({ count: 3 });
+  life.reset(H.target);
+  H.onStep((t, dt) => life.update(dt, H.target));
+  H.onRestart(() => life.reset(H.target));
+}
+
+H.start();

@@ -7,6 +7,7 @@ MAX 的紙模型（Papercraft）實驗場。用 Papercraft skill 做的互動紙
 ```
 index.html          入口頁（場景目錄）
 scenes/
+  kaiju-city/       怪獸都市（巨型怪獸 vs 軍隊，燃燒的摩天樓）
   harbour/          港邊小鎮（燈塔、碼頭房子、帆船）
     index.html      場景本體（點開即玩）
     scene.js        這個世界的場景程式
@@ -28,4 +29,5 @@ scenes/
 
 | 場景 | 說明 | 日期 |
 |---|---|---|
+| [kaiju-city](scenes/kaiju-city/) | 怪獸都市：發光藍背鰭巨獸、坦克、飛彈、燃燒高樓、ROAAAR 音效字 | 2026-12-17 |
 | [harbour](scenes/harbour/) | 港邊小鎮：紅白燈塔、沿岸小屋、帆船 | 2026-12-17 |
