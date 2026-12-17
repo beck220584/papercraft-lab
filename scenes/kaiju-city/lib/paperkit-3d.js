@@ -477,7 +477,7 @@ export function boxFold(opts = {}) {
   warnFlatPaints('boxFold', opts, 'front, gable, roof', ['paint', 'paintFront', 'paintGable', 'paintSide', 'paintRoof']);
   const { w = 4, d = 3, wallH = 3, roofH = 1.8, overhang = 0.2, paper, seed = 1, thickness = 0.08, edgeWidth = 0.06, paints = {}, rimLight, holes = {}, print = {} } = opts;
   const g = new THREE.Group();
-  const base = { paper, thickness, edgeWidth, back: 'kraft', ...(rimLight ? { rimLight } : {}), pxPerUnit: print.pxPerUnit ?? 64, effects: print.effects ?? 1 };
+  const base = { paper, thickness, edgeWidth, back: false, ...(rimLight ? { rimLight } : {}), pxPerUnit: print.pxPerUnit ?? 64, effects: print.effects ?? 1 };   // local patch (papercraft-lab): back:false = box back faces are not printed (hidden inside closed boxes)
   const front = makeCard(P2shape.rect(w, wallH), { ...base, seed, paint: paints.front, folds: ['bottom', 'left', 'right'], holes: holes.front || null });
   const gable = (side) => {
     // pentagon d wide with the peak in the middle, drawn with x from 0 (the hinge edge) to d * side
@@ -571,7 +571,7 @@ export function prismFold(footprint, opts = {}) {
   const L0 = fp[1][0];
   fp = fp.map(([x, z]) => [x - L0 / 2, z]);
   if (fp.reduce((s2, [, z]) => s2 + z, 0) > 0) fp = fp.map(([x, z]) => [x, -z]);   // the shape lies behind the front wall
-  const n = fp.length, base = { paper, thickness, edgeWidth, back: 'kraft', ...(rimLight ? { rimLight } : {}), pxPerUnit: print.pxPerUnit ?? 64, effects: print.effects ?? 1 };
+  const n = fp.length, base = { paper, thickness, edgeWidth, back: 'kraft', ...(rimLight ? { rimLight } : {}), pxPerUnit: print.pxPerUnit ?? 64, effects: print.effects ?? 1 };   // local patch (papercraft-lab): back:false = box back faces are not printed (hidden inside closed boxes)
   const pick = (v, i) => (Array.isArray(v) ? v[i % v.length] : v);   // one print for every wall, or a list cycled round them
   const len = (i) => Math.hypot(fp[(i + 1) % n][0] - fp[i][0], fp[(i + 1) % n][1] - fp[i][1]);
   const head = (i) => Math.atan2(-(fp[(i + 1) % n][1] - fp[i][1]), fp[(i + 1) % n][0] - fp[i][0]);   // rotation about +y
@@ -648,7 +648,7 @@ export function platform(opts = {}) {
   // edges straight: the face's base on y = 0 and its top fold on y = h; the deck's front fold on y = 0 (its back edge on
   // y = d if there is a support); the support's top on y = 0, hanging down to y = -h.
   const g = new THREE.Group();
-  const base = { paper, thickness, edgeWidth, back: 'kraft', ...(rimLight ? { rimLight } : {}), pxPerUnit: print.pxPerUnit ?? 64, effects: print.effects ?? 1 };
+  const base = { paper, thickness, edgeWidth, back: 'kraft', ...(rimLight ? { rimLight } : {}), pxPerUnit: print.pxPerUnit ?? 64, effects: print.effects ?? 1 };   // local patch (papercraft-lab): back:false = box back faces are not printed (hidden inside closed boxes)
   const face = makeCard(facePts || P2shape.rect(w, h), { ...base, seed, paint: paints.face, folds: ['bottom', 'top'], holes: holes.face || null });
   const deckPivot = new THREE.Group(); deckPivot.position.set(0, h, 0);
   const deck = makeCard(deckPts || P2shape.rect(w, d), { ...base, seed: seed + 3, paint: paints.deck, folds: support ? ['bottom', 'top'] : ['bottom'] });

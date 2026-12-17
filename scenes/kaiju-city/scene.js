@@ -28,7 +28,7 @@ const cardOpts = () => ({ paper: H.paper });
 
 // a centred block (prismFold box): origin at footprint centre, base y=0, front faces +z
 const block = (w, d, h, paints, seed = 1) => {
-  const inner = P3.prismFold([[0, 0], [w, 0], [w, -d], [0, -d]], { h, roof: 'flat', paper: H.paper, seed, paints, print: {} });
+  const inner = P3.prismFold([[0, 0], [w, 0], [w, -d], [0, -d]], { h, roof: 'flat', paper: H.paper, seed, paints, print: { pxPerUnit: 40 } });   // perf: boxes print at 40 px/unit (Claude's measured fix)
   const g = new THREE.Group(); inner.position.z = d / 2; g.add(inner); return g;
 };
 const place = (node, height, x, z, yaw = 0, extra = {}) => popup(null, null, { node, height, x, z, yaw, ...extra });
