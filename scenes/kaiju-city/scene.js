@@ -265,20 +265,21 @@ const makeExplosion = (s = 1, seed = 500) => {
 };
 const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length(); g.rotation.set(0, Math.atan2(-d.z, d.x), Math.asin(d.y / L)); };
 {
-  const mkMissile = (from, to, period, off, seed) => {
+  const mkMissile = (jetIdx, to, period, off, seed) => {
     const g = new THREE.Group();
     const body = P3.makeCard([[-2.6, -0.3], [1.9, -0.3], [2.9, 0], [1.9, 0.3], [-2.6, 0.3], [-3.1, 0.62], [-3.3, 0], [-3.1, -0.62]], { ...cardOpts(), seed, paint: (P) => { P.fill('#e8e2d2'); P.draw(() => { const { box, g: gg } = P; gg.fillStyle = '#e8641e'; gg.beginPath(); gg.moveTo(box.x0 + box.w * 0.78, box.y0); gg.lineTo(box.x1, (box.y0 + box.y1) / 2); gg.lineTo(box.x0 + box.w * 0.78, box.y1); gg.closePath(); gg.fill(); }); P.innerShade('#8a7c5c', { alpha: 0.3, blurPx: 3 }); } });
     g.add(body);
     const trail = P3.makeCard(P2.shape.mound(P2.rng(seed + 20), { w: 7.5, h: 1.15, lobes: 9, depth: 0.3 }), { ...cardOpts(), seed: seed + 21, paint: (P) => { P.gradient('rgba(238,232,216,0.95)', 'rgba(238,232,216,0.55)', 0.1); P.innerShade('rgba(120,110,90,0.4)', { alpha: 0.3, blurPx: 5 }); } });
     trail.position.set(-6.6, -0.55, -0.06); g.add(trail);
-    const start = new THREE.Vector3(...from), target = new THREE.Vector3(...to);
-    g.position.copy(start); aimAt(g, start, target); H.scene.add(g);
+    const target = new THREE.Vector3(...to);
+    const start = new THREE.Vector3(0, 26, 0);
+    g.position.copy(start); H.scene.add(g);
     const boom = makeExplosion(1.6, seed + 40); boom.position.copy(target);
-    anim.missiles.push({ g, start, to: target, period, off, boom });
+    anim.missiles.push({ g, start, to: target, period, off, boom, jet: jetIdx, launched: false });
   };
-  mkMissile([-30, 19, -8], [0.5, 16, -1.5], 6.5, 0, 301);
-  mkMissile([30, 22, -12], [1.5, 20.5, -1.8], 7.5, 2.4, 331);
-  mkMissile([28, 13, 8], [-0.5, 8, -0.5], 8.5, 4.8, 361);
+  mkMissile(0, [2.2, 16, 0.8], 6.5, 0, 301);
+  mkMissile(1, [2.6, 21.3, 0.2], 7.5, 2.4, 331);
+  mkMissile(0, [2.0, 8.5, 1.0], 8.5, 4.8, 361);
   // tank shells: bright tracers from the two firing tanks
   const mkShell = (from, to, period, off, seed) => {
     const g = new THREE.Group();
@@ -287,10 +288,10 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     const start = new THREE.Vector3(...from), target = new THREE.Vector3(...to);
     g.position.copy(start); aimAt(g, start, target); H.scene.add(g);
     const boom = makeExplosion(0.6, seed + 40); boom.position.copy(target);
-    anim.missiles.push({ g, start, to: target, period, off, boom });
+    anim.missiles.push({ g, start, to: target, period, off, boom, jet: null, launched: true });
   };
-  mkShell([3.4, 1.4, 11.6], [1.2, 3.5, 0.5], 2.6, 0.3, 601);
-  mkShell([12.6, 1.4, -1.8], [2.5, 9, -1], 3.1, 1.4, 641);
+  mkShell([3.4, 1.4, 11.6], [1.6, 3.5, 1.4], 2.6, 0.3, 601);
+  mkShell([12.6, 1.4, -1.8], [3.2, 9.5, 0.6], 3.1, 1.4, 641);
 }
 
 // ---------- fighter jets circling overhead ----------
@@ -298,7 +299,7 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
   const jetPaint = (P) => { P.fill('#646b73'); P.marks('stripe', { color: 'rgba(34,38,44,0.55)', alpha: 0.45, size: 0.08 }); P.innerShade('#26292e', { alpha: 0.4, blurPx: 3 }); };
   const mkJet = (seed) => {
     const g = new THREE.Group();
-    const top = P3.makeCard([[-3.2, -0.42], [-0.6, -0.5], [1.2, -2.3], [2.2, -2.35], [1.9, -0.45], [3.1, -0.3], [3.6, 0], [3.1, 0.3], [1.9, 0.45], [2.2, 2.35], [1.2, 2.3], [-0.6, 0.5], [-3.2, 0.42], [-2.7, 0]], { ...cardOpts(), seed, paint: jetPaint });
+    const top = P3.makeCard([[-3.3, -0.35], [-2.9, -1.1], [-2.2, -1.15], [-1.2, -0.5], [-0.9, -2.3], [0.1, -2.3], [0.75, -0.45], [2.6, -0.28], [3.6, 0], [2.6, 0.28], [0.75, 0.45], [0.1, 2.3], [-0.9, 2.3], [-1.2, 0.5], [-2.2, 1.15], [-2.9, 1.1], [-3.3, 0.35], [-3.0, 0]], { ...cardOpts(), seed, paint: jetPaint });
     top.rotation.x = Math.PI / 2; g.add(top);
     const side = P3.makeCard([[-3.2, 0], [-3.0, 0.9], [-2.2, 0.95], [-1.6, 0.35], [2.8, 0.28], [3.6, 0], [2.8, -0.3], [-2.6, -0.32]], { ...cardOpts(), seed: seed + 2, paint: jetPaint });
     g.add(side);
@@ -309,6 +310,26 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     { g: mkJet(721), r: 33, h: 31, speed: 0.16, dir: -1, phase: 2.5 },
   ];
 }
+
+// ---------- falling silhouettes + extra rubble (review notes: more drama, fewer empty spots) ----------
+anim.fallers = [];
+{
+  const personPts = [[-0.14, 0.52], [0.14, 0.52], [0.2, 0.06], [0.44, -0.3], [0.31, -0.44], [0.09, -0.13], [0.14, -0.78], [0.0, -0.8], [-0.09, -0.22], [-0.31, -0.52], [-0.44, -0.4], [-0.19, 0.03]];
+  const faller = (x, y, z, period, off, seed) => {
+    const c = P3.makeCard(personPts, { ...cardOpts(), seed, paint: (P) => { P.fill('#3d3830'); P.innerShade('#17140f', { alpha: 0.4, blurPx: 2 }); } });
+    c.position.set(x, y, z); H.scene.add(c); anim.fallers.push({ c, x, y, z, period, off });
+  };
+  faller(-13.5, 17, -7, 4.5, 0, 801); faller(23, 19, -13, 5.2, 1.8, 811); faller(-6, 15, -13, 4.8, 3.1, 821);
+  const shardPaint = (P) => { P.fill('#8d8577'); P.marks('speckle', { color: 'rgba(60,55,45,0.35)', alpha: 0.3, size: 0.06 }); P.innerShade('#4c463c', { alpha: 0.35, blurPx: 3 }); };
+  const shards = [[[0, 0], [2.6, 0.2], [1.4, 1.5], [0.3, 0.9]], [[0, 0], [1.9, 0.1], [0.9, 2.1]]];
+  place(P3.makeCard(shards[0], { ...cardOpts(), seed: 831, paint: shardPaint }), 1, 12.5, 5.5, 0.7);
+  place(P3.makeCard(shards[1], { ...cardOpts(), seed: 833, paint: shardPaint }), 1, -14.5, 8.5, -0.4);
+  place(P3.makeCard(shards[0], { ...cardOpts(), seed: 835, paint: shardPaint }), 1, 21, 17.5, 2.2);
+  place(P3.makeCard(shards[1], { ...cardOpts(), seed: 837, paint: shardPaint }), 1, -25, -9, 1.1);
+  place(block(2.2, 1.8, 1.1, { wall: shardPaint, roof: shardPaint }, 841), 1, 9.5, -8.5, 0.5);
+  place(block(1.7, 1.5, 0.8, { wall: shardPaint, roof: shardPaint }, 843), 1, -10.5, 3.5, -0.8);
+}
+H.lamp(7, 4, 9, 1.25, 22);
 
 // ---------- life: smoke from the burning tower, dust at the feet ----------
 if (!flags.TEST) {
@@ -322,10 +343,14 @@ if (!flags.TEST) {
     for (const c of anim.cars) { c.g.position.x += c.v * dt; if (c.g.position.x > 50) c.g.position.x = -50; if (c.g.position.x < -50) c.g.position.x = 50; }
     for (const m of anim.missiles) {
       const p = ((t + m.off) % m.period) / m.period, FLY = 0.45, BOOM = 0.62;
-      if (p < FLY) { m.g.position.lerpVectors(m.start, m.to, p / FLY); m.g.visible = true; if (m.boom) m.boom.visible = false; }
-      else if (p < BOOM) { m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (p - FLY) / (BOOM - FLY); m.boom.scale.setScalar(0.5 + k * 1.5); m.boom.rotation.y = t * 2; } }
-      else { m.g.visible = false; if (m.boom) m.boom.visible = false; }
+      if (p < FLY) {
+        if (!m.launched) { m.launched = true; if (m.jet != null && anim.jets) { m.start.copy(anim.jets[m.jet].g.position); aimAt(m.g, m.start, m.to); } }
+        m.g.position.lerpVectors(m.start, m.to, p / FLY); m.g.visible = true; if (m.boom) m.boom.visible = false;
+      }
+      else if (p < BOOM) { m.launched = false; m.g.visible = false; if (m.boom) { m.boom.visible = true; const k = (p - FLY) / (BOOM - FLY); m.boom.scale.setScalar(0.5 + k * 1.5); } }
+      else { m.launched = false; m.g.visible = false; if (m.boom) m.boom.visible = false; }
     }
+    for (const f of anim.fallers || []) { const p = ((t + f.off) % f.period) / f.period; f.c.position.set(f.x + Math.sin(t * 2.1 + f.off) * 0.3, f.y - p * 7.5, f.z); f.c.rotation.z = Math.sin(t * 3 + f.off) * 0.5; f.c.rotation.y = Math.sin(t * 0.7 + f.off) * 0.6; }
     for (const j of anim.jets || []) {
       const a = j.phase + t * j.speed * j.dir;
       const px = Math.cos(a) * j.r, pz = -6 + Math.sin(a) * j.r * 0.72;

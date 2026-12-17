@@ -604,7 +604,7 @@ export function createHarness({ bounds = { x0: -64, x1: 64, z0: -62, z1: 38 }, g
       if (pointers.size === 2) { const [a, b] = [...pointers.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinchD > 0 && d > 0) view.dist = THREE.MathUtils.clamp(view.dist * pinchD / d, 24, 200); pinchD = d; return; }
       if (!drag || H.cameraController) return;
       drag.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
-      view.tyaw = THREE.MathUtils.clamp(view.tyaw - e.movementX * 0.15, -12, 12);      // the world is filled where the camera
+      view.tyaw -= e.movementX * 0.15;      // local patch (papercraft-lab): full 360-degree orbit, no yaw clamp
       view.tpitch = THREE.MathUtils.clamp(view.tpitch + e.movementY * 0.12, 40, 55);  // looks; never so low the far edge shows
     });
     const endPointer = (e) => { const wasTap = drag && drag.moved < 6; pointers.delete(e.pointerId); if (pointers.size < 2) pinchD = 0; if (pointers.size === 0) { if (wasTap && autoOpen && !H.cameraController) setOpen(!up); drag = null; } };
