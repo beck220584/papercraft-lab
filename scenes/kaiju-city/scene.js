@@ -92,7 +92,7 @@ const towerPaint = (base, seed, { broken = false } = {}) => (P) => {
   P.fill(base);
   P.draw(() => { const { box, g } = P; const cw = box.w / Math.max(3, Math.round(box.w / 1.35)), ch = box.h / Math.max(4, Math.round(box.h / 1.7));
     for (let y = box.y0 + ch * 0.6; y < box.y1 - ch * 0.4; y += ch) for (let x = box.x0 + cw * 0.5; x < box.x1 - cw * 0.4; x += cw) {
-      const t = r(); g.fillStyle = t < 0.42 ? P2.rgba(C.lit, 0.95) : t < 0.68 ? P2.rgba(C.glass, 0.9) : P2.rgba('#3c4147', 0.9);
+      const t = r(); g.fillStyle = t < 0.22 ? P2.rgba(C.lit, 0.55) : t < 0.55 ? P2.rgba(C.glass, 0.8) : P2.rgba('#3c4147', 0.9);
       g.fillRect(x, y, cw * 0.62, ch * 0.58);
     }
     if (broken) { g.fillStyle = P2.rgba('#33302b', 0.85); g.beginPath(); g.moveTo(box.x0 - 1, box.y1); g.lineTo(box.x0 + box.w * 0.3, box.y1 - box.h * 0.1); g.lineTo(box.x0 + box.w * 0.52, box.y1 - box.h * 0.02); g.lineTo(box.x0 + box.w * 0.78, box.y1 - box.h * 0.13); g.lineTo(box.x1 + 1, box.y1); g.closePath(); g.fill(); }
@@ -381,10 +381,10 @@ anim.searchlights = [];
   const beamOf = (from, to, seed) => {
     const g = new THREE.Group();
     const S = new THREE.Vector3(...from), T = new THREE.Vector3(...to), L = S.distanceTo(T);
-    const mk = (wid, sd) => P3.makeCard([[0, -0.35], [L * 0.96, -wid], [L, 0], [L * 0.96, wid], [0, 0.35]], { ...cardOpts(), seed: sd, paint: (P) => { P.gradient('rgba(255,246,205,0.5)', 'rgba(255,246,205,0.05)', 0.06); } });
+    const mk = (wid, sd) => P3.makeCard([[0, -0.35], [L * 0.96, -wid], [L, 0], [L * 0.96, wid], [0, 0.35]], { ...cardOpts(), seed: sd, paint: (P) => { P.gradient('rgba(232,240,255,0.5)', 'rgba(232,240,255,0.05)', 0.06); } });
     g.add(mk(1.7, seed));
     const hw = new THREE.Group(); hw.rotation.x = Math.PI / 2; hw.add(mk(1.7, seed + 1)); g.add(hw);
-    const dot = P3.makeCard(P2.shape.mound(P2.rng(seed + 5), { w: 1.15, h: 1.15, lobes: 8, depth: 0.4 }), { ...cardOpts(), seed: seed + 6, paint: (P) => { P.fill('#fff3c4'); }, glowColor: '#ffeeb0', glow: 3 });
+    const dot = P3.makeCard(P2.shape.mound(P2.rng(seed + 5), { w: 1.15, h: 1.15, lobes: 8, depth: 0.4 }), { ...cardOpts(), seed: seed + 6, paint: (P) => { P.fill('#eef4ff'); }, glowColor: '#dfeaff', glow: 3 });
     dot.position.set(0, -0.6, 0); g.add(dot);
     g.position.copy(S); aimAt(g, S, T); H.scene.add(g);
     H.lamp(from[0], from[1], from[2], 1.6, 16);
@@ -406,7 +406,7 @@ anim.searchlights = [];
   place(block(2.2, 1.8, 1.1, { wall: shardPaint, roof: shardPaint }, 841), 1, 9.5, -8.5, 0.5);
   place(block(1.7, 1.5, 0.8, { wall: shardPaint, roof: shardPaint }, 843), 1, -10.5, 3.5, -0.8);
 }
-H.lamp(7, 4, 9, 1.25, 22);
+H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, flame orange and searchlight cold white may shine
 
 // ---------- foreground silhouettes: collapsed towers at the frame's bottom corners ----------
 // (director's cut #3, MAX picked it 2026-12-18: the viewer watches the disaster from behind the rubble;
@@ -470,7 +470,7 @@ if (!flags.TEST) {
     if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
-    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (9.6 + i * 0.55); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.position.z = 5.2 + lt * 2.6; } });
+    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (9.6 + i * 0.55); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 1.12 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 21.3 - lt * 2.4 * breath; } });
     monster.position.y = Math.sin(tt * 0.9) * 0.12;
     if (anim.beam) { const on = cyc > 10.2 && cyc < 12.2; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 10.2) / 0.3) * (1 - sstep(11.9, 12.2, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
