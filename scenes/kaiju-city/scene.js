@@ -152,12 +152,13 @@ const monster = new THREE.Group();
     beam.position.set(0, 0.9, 2.6); beam.visible = false; headNode.add(beam); anim.beam = beam;
   }
   // glowing back spines: big on the torso, shrinking down the tail
-  const spinePaint = (P) => { P.gradient('#9fdcff', '#0f6fd0', 0.5); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#eaf7ff', 0.85); g.beginPath(); g.moveTo(box.x0 + box.w * 0.45, box.y0); g.lineTo(box.x0 + box.w * 0.55, box.y0); g.lineTo(box.x0 + box.w * 0.5, box.y1 - box.h * 0.08); g.closePath(); g.fill(); }); P.innerShade('#0b4f86', { alpha: 0.4, blurPx: 4 }); };
-  const spine = (w, h, x, y, z, tilt = 0) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 71 + Math.round(x * 10 + y), paint: spinePaint, glowColor: '#7fd4ff', glow: 2.6 }); m.position.set(x, y, z); m.rotation.y = Math.PI / 2; m.rotation.z = tilt; monster.add(m); };
+  const spinePaint = (P) => { P.gradient('#9fdcff', '#0f6fd0', 0.5); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#eaf7ff', 0.85); g.beginPath(); g.moveTo(box.x0 + box.w * 0.45, box.y0); g.lineTo(box.x0 + box.w * 0.55, box.y0); g.lineTo(box.x0 + box.w * 0.5, box.y1 - box.h * 0.08); g.closePath(); g.fill(); }); P.innerShade('#0b4f86', { alpha: 0.4, blurPx: 4 }); P.glow((g) => { const b = P.box; g.fillRect(b.x0, b.y0, b.w, b.h); }); };
+  anim.spines = [];
+  const spine = (w, h, x, y, z, tilt = 0) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 71 + Math.round(x * 10 + y), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 }); m.position.set(x, y, z); m.rotation.y = Math.PI / 2; m.rotation.z = tilt; monster.add(m); anim.spines.push({ node: m, key: (19 - y) + (-z - 3.3) * 0.55 }); };
   spine(2.8, 5.4, 0, 17.5, -3.8, -0.15); spine(2.5, 4.6, 0, 14.0, -3.85, -0.1); spine(2.2, 3.9, 0, 10.6, -3.75, -0.05);
   spine(1.9, 3.1, 0, 7.6, -3.3, 0); spine(1.6, 2.5, 0, 5.2, -3.5, 0.05);
   // side rows angled outward, so the blue fan reads from the front too
-  const spineSide = (w, h, sx, y, z) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 75 + Math.round(y * 3 + sx), paint: spinePaint, glowColor: '#7fd4ff', glow: 2.6 }); m.position.set(sx, y, z); m.rotation.y = Math.PI / 2 - Math.sign(sx) * 0.85; monster.add(m); };
+  const spineSide = (w, h, sx, y, z) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 75 + Math.round(y * 3 + sx), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 }); m.position.set(sx, y, z); m.rotation.y = Math.PI / 2 - Math.sign(sx) * 0.85; monster.add(m); anim.spines.push({ node: m, key: (19 - y) + (-z - 3.3) * 0.55 }); };
   spineSide(2.4, 5.2, 3.4, 17.6, -3.6); spineSide(2.4, 5.2, -3.4, 17.6, -3.6);
   spineSide(2.1, 4.4, 3.5, 14.4, -3.65); spineSide(2.1, 4.4, -3.5, 14.4, -3.65);
   spineSide(1.8, 3.6, 3.5, 11.2, -3.6); spineSide(1.8, 3.6, -3.5, 11.2, -3.6);
@@ -165,9 +166,10 @@ const monster = new THREE.Group();
   const tailSegs = [[0, -5.5, 0, 3.4, 4.6], [-2.6, -9.3, 0.5, 2.9, 4.0], [-6.2, -12.2, 0.9, 2.4, 3.4], [-10.6, -13.8, 1.25, 1.9, 2.8], [-15.2, -14.4, 1.5, 1.4, 2.2]];
   for (const [tx, tz, tyaw, th, ts] of tailSegs) {
     const seg = block(ts, ts + 0.7, th, { wall: skin, roof: skin }, 81 + Math.round(-tz)); seg.position.set(tx, 0, tz); seg.rotation.y = tyaw; monster.add(seg);
-    const sm = P3.makeCard([[-ts * 0.26, 0], [ts * 0.26, 0], [0, th * 0.52]], { ...cardOpts(), seed: 91 + Math.round(-tz), paint: spinePaint, glowColor: '#7fd4ff', glow: 2.2 });
-    sm.position.set(tx, th - 0.1, tz); sm.rotation.y = Math.PI / 2 + tyaw; monster.add(sm);
+    const sm = P3.makeCard([[-ts * 0.26, 0], [ts * 0.26, 0], [0, th * 0.52]], { ...cardOpts(), seed: 91 + Math.round(-tz), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 });
+    sm.position.set(tx, th - 0.1, tz); sm.rotation.y = Math.PI / 2 + tyaw; monster.add(sm); anim.spines.push({ node: sm, key: (19 - (th - 0.1)) + (-tz - 3.3) * 0.55 });
   }
+  anim.spines.sort((a, b) => b.key - a.key); anim.spines.forEach((s, i) => { s.ord = anim.spines.length > 1 ? i / (anim.spines.length - 1) : 0; });   // ord 0 = tail tip, 1 = neck: the charge-up wave order
   // ROAAAR!! burst riding above the head
   const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
   const roar = P3.makeCard(burst, { ...cardOpts(), seed: 99, paint: (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.52}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.09; g.strokeStyle = '#221d16'; g.strokeText('ROAAAR!!', 0, 0); g.fillStyle = '#c8352a'; g.fillText('ROAAAR!!', 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.25, blurPx: 5 }); } });
@@ -462,17 +464,21 @@ if (!flags.TEST) {
       j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
     }
     for (const s of anim.searchlights || []) { s.g.visible = fx; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
-    for (const gf of anim.groundFires || []) gf.visible = live && cyc > 10.4 && cyc < 15.6;
+    for (const gf of anim.groundFires || []) gf.visible = live && cyc > 11.2 && cyc < 15.6;
     anim.flashes.forEach((f, i) => { f.visible = live && cyc > 5 && cyc < 9 && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
     anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7), 1); });
-    const raise = sstep(9.2, 10.2, cyc) - sstep(12.2, 13.2, cyc);
-    const breath = sstep(10.15, 10.55, cyc) * (1 - sstep(11.9, 12.3, cyc));
+    const raise = sstep(9.7, 10.6, cyc) - sstep(12.9, 13.9, cyc);
+    const breath = sstep(11.0, 11.35, cyc) * (1 - sstep(12.5, 12.9, cyc));
     if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
-    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (9.6 + i * 0.55); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 1.12 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 21.3 - lt * 2.4 * breath; } });
-    monster.position.y = Math.sin(tt * 0.9) * 0.12;
-    if (anim.beam) { const on = cyc > 10.2 && cyc < 12.2; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 10.2) / 0.3) * (1 - sstep(11.9, 12.2, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
+    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 1.12 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 21.3 - lt * 2.4 * breath; } });
+    // CHARGE-UP (both reviewers' P0, MAX picked it 2026-12-18): after the volley a quiet beat, then the
+    // spines ignite one by one from tail tip to neck (9.0-10.4 s) while the monster crouches; the glow
+    // holds through the breath and decays across the embers. Base glow is dim (0.55) so the wave reads.
+    (anim.spines || []).forEach((s) => { const lit = sstep(9.0 + s.ord * 1.05, 9.35 + s.ord * 1.05, cyc) * (1 - sstep(13.0, 15.4, cyc)); if (s.node.userData.setGlow) s.node.userData.setGlow(0.55 + lit * 3.0); const sc = 1 + lit * 0.12; s.node.scale.set(sc, sc, sc); });
+    monster.position.y = Math.sin(tt * 0.9) * 0.12 - 0.5 * sstep(8.9, 9.7, cyc) * (1 - sstep(10.5, 11.1, cyc));
+    if (anim.beam) { const on = live && cyc > 11.0 && cyc < 12.8; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 11.0) / 0.3) * (1 - sstep(12.5, 12.8, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
   });
   H.onRestart(() => life.reset(H.target));
 }
