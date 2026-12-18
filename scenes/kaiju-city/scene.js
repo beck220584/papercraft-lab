@@ -402,18 +402,40 @@ const tank = (x, z, yaw, firing = false) => {
   if (firing) { const star = []; for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, r = i % 2 ? 0.45 : 1.05; star.push([Math.cos(a) * r, Math.sin(a) * r + 1]); }
     const flash = P3.makeCard(star, { ...cardOpts(), seed: 207, paint: (P) => { P.fill('#ffd94d'); P.innerShade('#e8641e', { alpha: 0.5, blurPx: 3 }); }, glowColor: '#ffc45a', glow: 2.4 });
     flash.position.set(0, 0.35, -3.6); g.add(flash); anim.flashes.push(flash); }
-  place(foldable(g), 1.6, x, z, yaw);   // Claude's hookup on tanks too (MAX, 2026-12-18): hull/turret/barrel squash flat on fold
+  (anim.tanks ||= []).push(place(foldable(g), 1.6, x, z, yaw));   // Claude's hookup on tanks too (MAX, 2026-12-18): hull/turret/barrel squash flat on fold
 };
 // round 10 (MAX): the front row is scattered left / middle / right and stands on the avenue's edges (the muzzle end pokes into a lane); the cars detour round them (driver below).
-// near-edge tanks at z 17.3-17.4 (rear on the kerb), the far-edge one at z 9.6 (rear toward the lane); footprint local x +-1.25, z -2.55 (muzzle) .. +1.3
-const TANKS = [[-23, 17.3, 0.15], [-3, 9.6, -0.15], [14.5, 17.4, -0.1, true]];
-const OBS = [];   // footprint boxes of the lane-intruding tanks, for the car detours
+// R10-05 (GPT): the obstacle is now the WHOLE tank - hull 2.5 wide, z -2.1..+1.3, and the barrel to its true tip at local z -3.65 (block 2.3 long from z -1.35); the footprint
+// is kept as one conservative rectangle (x +-1.25, z -3.65..+1.3) rotated by the tank's yaw. The near-edge tanks sit at z 17.7 (hull rear 19.2); the left one at x -30 so its rear keeps 0.6 from the ruin card behind it (measured, R10-04).
+const TANK_FOOT = { x: 1.25, zf: -3.65, zr: 1.3 };
+const TANKS = [[-30, 17.7, 0.15], [-3, 9.6, -0.15], [14.5, 17.7, -0.1, true]];
+const OBS = [];   // world-space AABB of each tank footprint, for the car detours
 for (const [tx, tz, ty, fire] of TANKS) {
   tank(tx, tz, ty, !!fire);
   const c = Math.cos(ty), sn = Math.sin(ty); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
-  for (const [lx, lz] of [[-1.25, -2.55], [1.25, -2.55], [1.25, 1.3], [-1.25, 1.3]]) { const wx = tx + lx * c + lz * sn, wz = tz - lx * sn + lz * c; x0 = Math.min(x0, wx); x1 = Math.max(x1, wx); z0 = Math.min(z0, wz); z1 = Math.max(z1, wz); }
-  OBS.push({ x0, x1, z0, z1 });
+  for (const [lx, lz] of [[-TANK_FOOT.x, TANK_FOOT.zf], [TANK_FOOT.x, TANK_FOOT.zf], [TANK_FOOT.x, TANK_FOOT.zr], [-TANK_FOOT.x, TANK_FOOT.zr]]) { const wx = tx + lx * c + lz * sn, wz = tz - lx * sn + lz * c; x0 = Math.min(x0, wx); x1 = Math.max(x1, wx); z0 = Math.min(z0, wz); z1 = Math.max(z1, wz); }
+  OBS.push({ x0, x1, z0, z1, muzzle: [tx + TANK_FOOT.zf * sn, tz + TANK_FOOT.zf * c] });
 }
+// lane centre lines z(x) shared by both directions. A car measures 1.88 wide x 3.5 long (measured on the real meshes: x +-0.94, z -1.76..+1.74).
+// West lane (14.9) is pushed toward the avenue's middle to pass the barrel tips of the near-edge tanks; the east lane (11.3) gives way to it (keeps a gap) and, separately,
+// is pushed outward by the far-edge tank. Each push is a smooth ramp (RAMP long) that starts before the car's nose reaches the footprint.
+const CAR_HW = 0.94, CAR_HL = 1.76, CAR_SAFE = 0.5, LANE_E = 11.3, LANE_W = 14.9, LANE_GAP = 2.25, RAMP = 8.5;
+const ss3 = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const OPP_GAP = 2 * CAR_HW + 0.55;   // centre-to-centre distance two opposing cars must keep (width + room for their yaw while swinging round a tank)
+const laneOwn = (isEast, x) => { const lane = isEast ? LANE_E : LANE_W; let best = 0;
+  for (const o of OBS) {
+    const lo = o.z0 - CAR_HW - CAR_SAFE, hi = o.z1 + CAR_HW + CAR_SAFE; if (lane < lo || lane > hi) continue;
+    const tz = (isEast ? hi : lo), sh = tz - lane; if (!(tz >= 9.95 && tz <= 15.85)) continue;
+    const w = ss3(o.x0 - CAR_HL - RAMP, o.x0 - CAR_HL, x) * (1 - ss3(o.x1 + CAR_HL, o.x1 + CAR_HL + RAMP, x));
+    if (Math.abs(sh * w) > Math.abs(best)) best = sh * w;
+  } return lane + best; };
+const laneZ = (east, x) => {
+  // the other lane's line is sampled over the car's length (+-3.5) so two opposing cars on different parts of a ramp still keep OPP_GAP between their bodies
+  let zo = 1e9; if (east) for (const dx of [-3.5, -1.75, 0, 1.75, 3.5]) zo = Math.min(zo, laneOwn(false, x + dx));
+  // priority to the west lane (the barrels of the near-edge tanks); the east lane yields to it. (The far-edge tank pushes the east lane out by 1.2, which leaves the west lane's
+  // 14.9 centre line still OPP_GAP away, so the west lane never has to yield.)
+  return east ? Math.min(laneOwn(true, x), zo - OPP_GAP) : laneOwn(false, x);
+};
 tank(-17, 1, -1.37); tank(16.2, -1.5, 1.48, true);
 const sfx = (text, w, x, z, yaw, s = 1) => {
   const burst = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, r = i % 2 ? 0.85 : 1; burst.push([Math.cos(a) * w * r, Math.sin(a) * w * 0.52 * r + w * 0.52]); }
@@ -576,7 +598,7 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     const boom = makeExplosion(0.6, seed + 40);
     anim.missiles.push({ g, start, aim, to: start.clone(), shots, boom, jet: null, cur: -1, tip: 1.0625 });   // 'to' is raycast at launch in the driver, like the missiles; tip: nose at local +1.25, scale 0.85
   };
-  mkShell([14.9, 1.4, 13.8], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601);
+  mkShell([OBS[2].muzzle[0], 1.4, OBS[2].muzzle[1]], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601);
   mkShell([12.6, 1.4, -1.8], [3.5, 10, -6.6], [{ t0: 6.9, fly: 0.55, boom: 0.35 }, { t0: 8.2, fly: 0.55, boom: 0.35 }], 641);
 }
 
@@ -698,20 +720,20 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
   // tidy rows), in deep blues; left and right sides only, the middle stays open (round 6 rule).
   const RZ = 20.4;   // round 8 (MAX): NOT on the road - the avenue asphalt is z 9..17 with its sidewalk at 17..17.8, so the ruins now sit on the near verge past the sidewalk (z ~17.9..23)
   // round 10 (MAX): collapsed-concrete colours (warm grey / pale grey, dark grey broken edges via the paint, charred beams and chunks), and two more pieces each side
-  // (an outer building + a low panel and chunk nearer the middle) so the foreground is not just two heaps; |sx| < 0.6 stays clear, every card stays on the verge (z >= 18)
+  // (an outer building + a low panel and chunk nearer the middle) so the foreground is not just two heaps; R10-04: measured on the real card vertices, every card keeps |world x| >= 16 and world z >= 18.0
   const CON = '#9d9588', CON2 = '#8a8478', PALE = '#b8b1a3', DARK = '#615c53', CHAR = '#3a3631';
   for (const [sx, dz, kind, w, h, seed, yaw, col] of [
-    [-1.18, 0.6, 'bld', 17, 17, 541, 0.34, CON], [-0.80, 0.4, 'bld', 12, 9, 511, -0.22, CON2],
-    [-1.00, 2.4, 'panel', 8.5, 6.5, 561, 0.62, PALE], [-0.82, 1.6, 'beam', 9, 0, 581, 0.05, DARK], [-0.86, 3.5, 'chunk', 4.6, 2.4, 601, 0.3, CHAR],
-    [-1.40, 1.2, 'bld', 12, 11, 521, 0.3, CON2], [-0.64, 1.0, 'panel', 5.2, 4.0, 631, 0.3, PALE], [-0.62, 2.6, 'chunk', 3.6, 1.9, 621, -0.2, '#7a746a'],
-    [1.12, 0.2, 'bld', 15, 16, 551, -0.3, CON], [0.80, -0.5, 'bld', 11, 8, 531, 0.2, CON2],
+    [-1.18, 0.6, 'bld', 17, 17, 541, 0.34, CON], [-0.84, 0.4, 'bld', 12, 9, 511, -0.22, CON2],
+    [-1.00, 2.4, 'panel', 8.5, 6.5, 561, 0.62, PALE], [-0.92, 1.6, 'beam', 9, 0, 581, 0.05, DARK], [-0.86, 3.5, 'chunk', 4.6, 2.4, 601, 0.3, CHAR],
+    [-1.40, 1.2, 'bld', 12, 11, 521, 0.3, CON2], [-0.78, 1.0, 'panel', 5.2, 4.0, 631, 0.3, PALE], [-0.70, 2.6, 'chunk', 3.6, 1.9, 621, -0.2, '#7a746a'],
+    [1.12, 0.2, 'bld', 15, 16, 551, -0.3, CON], [0.83, -0.5, 'bld', 11, 8, 531, 0.2, CON2],
     [0.95, 1.3, 'panel', 9, 7, 571, -0.55, PALE], [1.06, 3.0, 'beam', 10, 0, 591, -0.35, DARK], [0.86, 2.7, 'chunk', 5, 2.6, 611, 0.15, CHAR],
-    [1.38, 1.0, 'bld', 11, 10, 527, -0.28, CON2], [0.64, 1.2, 'panel', 5.2, 4.0, 651, -0.3, PALE], [0.62, 2.8, 'chunk', 3.6, 1.9, 641, 0.2, '#7a746a']]) {
+    [1.38, 1.0, 'bld', 11, 10, 527, -0.28, CON2], [0.72, 1.2, 'panel', 5.2, 4.0, 651, -0.3, PALE], [0.69, 2.8, 'chunk', 3.6, 1.9, 641, 0.2, '#7a746a']]) {
     const g = kind === 'bld' ? ruinBuilding(w, h, seed) : kind === 'panel' ? panel(w, h, seed) : kind === 'beam' ? beam(w, seed) : chunk(w, h, seed);
     const hh = Math.max(...g.pts.map((q) => q[1]));
     const p = H.groundAt(sx, -1); if (!p) continue;
     const card = P3.makeCard(g.pts, { ...cardOpts(), seed, paint: ruinPaint(col), pxPerUnit: 26, holes: g.holes });
-    place(card, hh, p.x, RZ + dz, yaw);
+    (anim.ruins ||= []).push(place(card, hh, p.x, RZ + dz, yaw));
   }
 }
 
@@ -789,20 +811,10 @@ if (!flags.TEST) {
     if (live && stageSmoke) life.update(dt, H.target);
     (anim.clouds || []).forEach((c) => { const L = CLOUD_L[c.userData.base[1]]; c.visible = fx; c.position.x = (((c.userData.base[0] + L.v * tt + L.wrap) % (2 * L.wrap)) + 2 * L.wrap) % (2 * L.wrap) - L.wrap; });
     for (const c of anim.cars) {
-      const raw = c.x0 + c.v * tt, cx = ((raw + 50) % 100 + 100) % 100 - 50, dir = Math.sign(c.v);
-      // round 10 (MAX): lane detours. Each tank footprint that reaches into this car's lane band pushes the car sideways (to the nearest side that stays on the asphalt)
-      // by a smooth ramp: starts 7 u before the car would touch it, full shift 1 u before, back to the lane within 6 u after (the car yaws with its path)
-      const offAt = (x) => { let off = 0; const xa = dir * x;
-        for (const o of OBS) {
-          const lo = o.z0 - 1.05, hi = o.z1 + 1.05; if (c.laneZ < lo || c.laneZ > hi) continue;
-          const cands = [lo, hi].filter((z) => z >= 10.2 && z <= 15.8); if (!cands.length) continue;
-          const tz = cands.reduce((a, b) => (Math.abs(a - c.laneZ) <= Math.abs(b - c.laneZ) ? a : b));
-          const a0 = dir > 0 ? o.x0 - 1.9 : -(o.x1 + 1.9), a1 = dir > 0 ? o.x1 + 1.9 : -(o.x0 - 1.9);
-          const w = sstep(a0 - 7, a0 - 1, xa) * (1 - sstep(a1 + 0.5, a1 + 6, xa)), sh = (tz - c.laneZ) * w;
-          if (Math.abs(sh) > Math.abs(off)) off = sh;
-        } return off; };
-      const o1 = offAt(cx), o0 = offAt(cx - dir * 0.6), slope = (o1 - o0) / (0.6 * dir);
-      c.h.group.position.x = cx; c.h.group.position.z = c.laneZ + o1; c.h.group.rotation.y = Math.atan2(dir, dir * slope);
+      const raw = c.x0 + c.v * tt, cx = ((raw + 50) % 100 + 100) % 100 - 50, dir = Math.sign(c.v), east = dir > 0;
+      // R10-05: the car follows its lane's centre line z(x) (laneZ above) and yaws along the line's slope, so it swings round the tank and back without a jump
+      const z1 = laneZ(east, cx), slope = (laneZ(east, cx + 0.3) - laneZ(east, cx - 0.3)) / 0.6;
+      c.h.group.position.x = cx; c.h.group.position.z = z1; c.h.group.rotation.y = Math.atan2(dir, dir * slope);
     }
     if (anim.truck) {   // fire engine: enters AFTER fire and smoke, parks, then sprays; stays (spraying) until the world folds
       const TR = anim.truck, g = TR.h.group, sf = anim.sideFires[0];
