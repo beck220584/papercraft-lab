@@ -138,23 +138,27 @@ const monster = new THREE.Group();
 {
   const skin = skinPaint(), skinBelly = skinPaint(C.skin, true), dark = skinPaint(C.skinDark);
   const add = (node, x, y, z, rx = 0, ry = 0, rz = 0) => { node.position.set(x, y, z); node.rotation.set(rx, ry, rz); monster.add(node); return node; };
+  // round 7 (MAX): the body blocks fold flat like the buildings. fb() hooks a block's prismFold to the hinge (foldable, same as towers/tanks);
+  // the monster's own follow (below) forwards p to them. The tail, the spines and the small cards stay rigid (tail: MAX said leave it).
+  const flatBits = [], easeRx = [];
+  const fb = (b) => { flatBits.push(foldable(b)); return b; };
   // legs + feet (front = +z)
   for (const s of [1, -1]) {
-    add(block(3.6, 4.0, 6.5, { wall: skin, roof: dark }, 11 + s), s * 2.7, 0, 0);
-    add(block(4.0, 5.6, 1.3, { wall: dark, roof: dark }, 21 + s), s * 2.7, 0, 0.9);
+    add(fb(block(3.6, 4.0, 6.5, { wall: skin, roof: dark }, 11 + s)), s * 2.7, 0, 0);
+    add(fb(block(4.0, 5.6, 1.3, { wall: dark, roof: dark }, 21 + s)), s * 2.7, 0, 0.9);
     for (let t = 0; t < 3; t++) {   // toe claws: small white triangles at the foot front
       const claw = P3.makeCard([[-0.42, 0], [0.42, 0], [0, 1.15]], { ...cardOpts(), seed: 31 + t, paint: (P) => { P.fill('#e9e2cf'); P.innerShade('#8a7c5c', { alpha: 0.4, blurPx: 3 }); } });
       claw.position.set(s * 2.7 + (t - 1) * 1.25, 0.1, 3.75); claw.rotation.x = -0.5; monster.add(claw);
     }
   }
   const groundKids = new Set(monster.children);   // legs, feet, toe claws: grounded forever (GPT R04-2) - the crouch/breath pitch is applied to an upper-body pivot, never to these
-  add(block(8.2, 5.6, 5.0, { wall: skin, roof: skin }, 41), 0, 6.5, -0.3);                       // hips
-  const torso = add(block(9.2, 6.2, 7.5, { wall: [skinBelly, skin, skin, skin], roof: skin }, 43), 0, 11.5, 0); torso.rotation.x = 0.07;  // torso, belly plates on the front wall
+  add(fb(block(8.2, 5.6, 5.0, { wall: skin, roof: skin }, 41)), 0, 6.5, -0.3);                       // hips
+  const torso = add(fb(block(9.2, 6.2, 7.5, { wall: [skinBelly, skin, skin, skin], roof: skin }, 43)), 0, 11.5, 0); torso.rotation.x = 0.07; easeRx.push([torso, 0.07]);  // torso, belly plates on the front wall
   // arms hanging at the sides
   for (const s of [1, -1]) {
     const arm = new THREE.Group(); arm.position.set(s * 5.1, 17.6, 0.4); arm.rotation.z = s * 0.16; monster.add(arm);
-    const up = block(1.9, 2.1, 4.6, { wall: skin, roof: dark }, 51 + s); up.position.y = -4.6; arm.add(up);
-    const fore = block(1.5, 1.7, 3.6, { wall: skin, roof: dark }, 53 + s); fore.position.set(0, -8.0, 0.5); fore.rotation.x = 0.25; arm.add(fore);
+    const up = fb(block(1.9, 2.1, 4.6, { wall: skin, roof: dark }, 51 + s)); up.position.y = -4.6; arm.add(up);
+    const fore = fb(block(1.5, 1.7, 3.6, { wall: skin, roof: dark }, 53 + s)); fore.position.set(0, -8.0, 0.5); fore.rotation.x = 0.25; easeRx.push([fore, 0.25]); arm.add(fore);
     for (let t = 0; t < 3; t++) { const claw = P3.makeCard([[-0.3, 0], [0.3, 0], [0, 0.95]], { ...cardOpts(), seed: 57 + t, paint: (P) => P.fill('#ded5bd') }); claw.position.set((t - 1) * 0.55, -9.6, 0.9); claw.rotation.x = 0.9; arm.add(claw); }
   }
   // head + open jaw
@@ -166,9 +170,9 @@ const monster = new THREE.Group();
     ],
     roof: dark,
   };
-  const headNode = add(block(5.0, 5.4, 3.4, headPaints, 61), 0, 19.2, 1.3);
+  const headNode = add(fb(block(5.0, 5.4, 3.4, headPaints, 61)), 0, 19.2, 1.3);
   const jawPaint = (P) => { P.fill(C.skinDark); P.draw(() => { const { box, g } = P; g.fillStyle = '#a04a3a'; g.fillRect(box.x0 + 2, box.y0 + 2, box.w - 4, box.h - 4); g.fillStyle = '#e9e2cf'; const n = 6; for (let i = 0; i < n; i++) { const x = box.x0 + box.w * (0.12 + i * 0.13); g.beginPath(); g.moveTo(x, box.y1); g.lineTo(x + box.w * 0.05, box.y1); g.lineTo(x + box.w * 0.025, box.y1 - box.h * 0.3); g.closePath(); g.fill(); } }); };
-  const jaw = add(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63), 0, 18.6, 1.8); jaw.rotation.x = 0.25;
+  const jaw = add(fb(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63)), 0, 18.6, 1.8); jaw.rotation.x = 0.25;
   anim.head = headNode; anim.jaw = jaw;
   // fire breath: crossed flame cards in front of the mouth, grown/flickered by the step hook
   {
@@ -275,6 +279,14 @@ const monster = new THREE.Group();
   const upper = new THREE.Group(); upper.position.set(0, 6.2, 0); monster.add(upper); anim.upper = upper;
   monster.updateMatrixWorld(true);
   for (const ch of [...monster.children]) { if (ch !== upper && !groundKids.has(ch)) upper.attach(ch); }
+  // flatten hookup: only the box walls squash (torso/arm tilts ease out too). Nothing the driver animates (upper pivot, head sweep, jaw, tail) is touched.
+  const zEase = flatBits.filter((b) => b.parent === upper || b.parent === monster).map((b, i) => [b, b.position.z, i * 0.03]);   // feet/head/jaw sit proud of the torso: bring every layer down to the paper stack when flat
+  monster.userData.follow = (p) => {
+    const e = THREE.MathUtils.smoothstep(p, 0, 0.35);
+    for (const [b, z0, layer] of zEase) b.position.z = THREE.MathUtils.lerp(layer, z0, e);
+    for (const b of flatBits) b.userData.follow(p);
+    for (const [n, v] of easeRx) n.rotation.x = v * e;
+  };
 }
 place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
 H.spots.kaiju = [0, -3, 10, 36];
@@ -337,11 +349,11 @@ for (let k = 0; k < 4; k++) popup(...rubble(), { x: 27 + between(-5, 5), z: -19 
 for (let k = 0; k < 4; k++) popup(...rubble(), { x: between(-40, 40), z: between(10, 16), yaw: rnd() * 3, scale: between(0.6, 1) });
 
 // ---------- flame clusters: more buildings burning, plus the fires where the breath lands ----------
-const flameCluster = (s = 1, seed = 900) => {
+const flameCluster = (s = 1, seed = 900, tongues = 3) => {
   const g = new THREE.Group(); anim.flameVis.push(g);
   const flamePts = (w, h) => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push([-Math.sin(t * Math.PI) * w * (1 - t * 0.55) - w * 0.12 * Math.sin(t * 9), t * h]); } for (let i = 10; i >= 0; i--) { const t = i / 10; p.push([Math.sin(t * Math.PI) * w * (1 - t * 0.55) * 0.8, t * h]); } return p; };
   const flame = (w, h, col) => P3.makeCard(flamePts(w, h), { ...cardOpts(), seed: seed + Math.round(w * 10), paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.35, blurPx: 4 }); } });
-  for (const [fx, fz, fs] of [[-1.1, 0.2, 1], [1.0, -0.5, 0.75], [0.1, 1.0, 0.6]]) {
+  for (const [fx, fz, fs] of [[-1.1, 0.2, 1], [1.0, -0.5, 0.75], [0.1, 1.0, 0.6]].slice(0, tongues)) {
     const a = flame(1.6 * fs * s, 3.3 * fs * s, '#e8641e'); a.position.set(fx * s, 0, fz * s); g.add(a); anim.flames.push(a);
     const b = flame(1.0 * fs * s, 2.2 * fs * s, '#f59a23'); b.position.set(fx * s, 0.05, fz * s + 0.12); g.add(b); anim.flames.push(b);
     const c = flame(1.6 * fs * s, 3.3 * fs * s, '#e8641e'); c.position.set(fx * s, 0, fz * s); c.rotation.y = Math.PI / 2; g.add(c); anim.flames.push(c);
@@ -352,6 +364,21 @@ const onRoof = (node, roofY) => { const w = new THREE.Group(); node.position.y =
 place(onRoof(flameCluster(1.05, 910), 17.9), 22.3, 8, -25, 0.3); H.lamp(8, 19, -25, 1.3, 15);
 place(onRoof(flameCluster(0.9, 930), 14.6), 18.4, 36, -4, 1.2); H.lamp(36, 16, -4, 1.3, 15);
 place(onRoof(flameCluster(0.7, 950), 12.3), 15.3, -13, -24, 0.8); H.lamp(-13, 13.5, -24, 1.1, 13);
+// round 7 (MAX): fire is not only on rooftops - flames also lick out of building SIDES, and wherever a building burns it smokes (MAX's rule).
+// Each side fire is a flame cluster on a wall (same popup hinge position as its tower, so it rides the fold), with a smoke emitter above it (see the life block).
+anim.sideFires = [];
+for (const [tx, tz, dx, y, dz, fs, sd, yaw] of [
+  [8, -25, 2.2, 9.2, 4.4, 0.85, 1010, 0],     // front wall of the tallest tower (it also burns on top): the fire engine's target (index 0)
+  [30, 3, 1.6, 6.3, 4.4, 0.8, 1020, 0],       // front wall of the avenue-side tower
+  [36, -4, -2.6, 7.6, 4.4, 0.75, 1030, 0],
+  [-13, -24, 1.2, 5.4, 4.4, 0.65, 1040, 0],
+  [-24, -18, 4.4, 8.4, 1.0, 0.85, 1050, 0.2]]) {   // the burning tower (it is placed with yaw 0.2)
+  const g = flameCluster(fs, sd, 2), w = new THREE.Group(); g.position.set(dx, y, dz); w.add(g);
+  g.traverse((o) => { o.castShadow = false; });   // perf: a wall fire needs no shadow-map pass, and two tongues read fine at this size
+  place(w, y + 3, tx, tz, yaw);
+  const c = Math.cos(yaw), sn = Math.sin(yaw);
+  anim.sideFires.push({ node: g, at: [tx + dx * c + dz * sn, y + 1.4, tz - dx * sn + dz * c] });
+}
 anim.groundFires = [];
 for (const [gx, gz, gs] of [[9, 9.5, 0.95], [13, 10.8, 0.8], [6.5, 12.6, 0.7]]) {
   const node = flameCluster(gs, 970 + gx);
@@ -397,12 +424,31 @@ for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16,
 // moving traffic on the avenue: added straight to the scene, driven by the step hook
 {
   const mkCar = (ci, lane, speed, x0) => {
-    const g = foldable(carGroup(ci, 230 + ci));   // moving cars are not on hinges: the driver calls their follow(openK) each frame
-    g.rotation.y = lane > 0 ? Math.PI / 2 : -Math.PI / 2;
-    g.position.set(x0, 0, lane > 0 ? 11.3 : 14.9);
-    H.scene.add(g); anim.cars.push({ g, v: speed * lane, x0 });
+    // round 7 (MAX: the red car vanished on fold): moving cars used to be plain scene objects that the driver HID below openness 0.5
+    // (and whose follow() with no hinge left a standing sliver). Now each car sits on its own hinge like the parked ones: the driver only
+    // slides the hinge's group along the lane, and on fold the car lies down flat where it stopped.
+    const hg = place(foldable(carGroup(ci, 230 + ci)), 1.4, x0, lane > 0 ? 11.3 : 14.9, lane > 0 ? Math.PI / 2 : -Math.PI / 2);
+    anim.cars.push({ h: hg, v: speed * lane, x0 });
   };
   mkCar(0, 1, 4.2, -30); mkCar(1, 1, 3.4, 8); mkCar(3, 1, 5.0, -44); mkCar(2, -1, 3.8, 20); mkCar(4, -1, 4.6, -12);
+}
+// ---------- fire engine (round 7, MAX): after the fire and its smoke are up, an engine drives in and sprays a big arc of water at a wall fire ----------
+const _camD = new THREE.Vector3(), _camP = new THREE.Vector3(), _camS = new THREE.Vector3(), _camM = new THREE.Matrix4();
+const TRK = { X: 14.6, Z0: -32, ZP: -8, T0: 3.0, TD: 4.4, TS: 7.8, ND: 34 };   // round 7 fix (MAX): the engine comes out of the gap between the two towers behind the target (the side street's far end, x 12-16 between (8,-25) and (20,-23)), drives SOUTH down the side street and parks at z -8 - it never touches the avenue; T* are seconds on the entrance clock smokeClock (0 = the moment the fires catch)
+{
+  const rp = (col, win) => (P) => { P.fill(col); P.draw(() => { const { box, g } = P; g.fillStyle = '#efe6d0'; g.fillRect(box.x0, box.y0 + box.h * 0.44, box.w, box.h * 0.09); if (win) { g.fillStyle = P2.rgba('#2c3840', 0.9); g.fillRect(box.x0 + box.w * 0.14, box.y0 + box.h * 0.55, box.w * 0.72, box.h * 0.28); } }); P.innerShade('#2a0a08', { alpha: 0.35, blurPx: 3 }); };
+  const tr = new THREE.Group();
+  const bodyB = block(2.7, 4.4, 1.9, { wall: rp('#c4352a', false), roof: rp('#c4352a', false) }, 301); bodyB.position.z = -1.2; tr.add(bodyB);
+  const cabB = block(2.5, 2.0, 1.5, { wall: rp('#b02d24', true), roof: rp('#b02d24', false) }, 303); cabB.position.z = 2.2; tr.add(cabB);
+  const ladB = block(0.9, 4.2, 0.4, { wall: rp('#d9d3c0', false), roof: rp('#d9d3c0', false) }, 305); ladB.position.set(0, 1.9, -1.2); tr.add(ladB);
+  const hg = place(foldable(tr), 2.6, TRK.X, TRK.Z0, 0); hg.group.visible = false;
+  // water: a dense chain of flat droplet cards along a high parabola (billboards), plus splash mounds on the fire
+  const waterPaint = (P) => { P.fill('#a9dcff'); P.innerShade('#4b8fc4', { alpha: 0.5, blurPx: 3 }); };
+  // droplets: two InstancedMeshes (blue rim + pale core) = 2 draw calls for the whole stream (billboarded each frame by the driver)
+  const mkInst = (col, rad) => { const im = new THREE.InstancedMesh(new THREE.CircleGeometry(rad, 10), new THREE.MeshBasicMaterial({ color: col, toneMapped: false }), TRK.ND); im.frustumCulled = false; im.visible = false; H.scene.add(im); return im; };
+  const drops = [mkInst('#5aa6dc', 0.55), mkInst('#d6f1ff', 0.32)];
+  const splash = []; for (let i = 0; i < 3; i++) { const m = P3.makeCard(P2.shape.mound(P2.rng(320 + i), { w: 2.4, h: 1.3, lobes: 6, depth: 0.25 }), { ...cardOpts(), seed: 320 + i, paint: waterPaint, glowColor: '#8fd0ff', glow: 0.5 }); m.traverse((o) => { o.castShadow = false; }); m.visible = false; H.scene.add(m); splash.push(m); }
+  anim.truck = { h: hg, latched: false, drops, splash };
 }
 // tiny fleeing people on the avenue and sidewalks: body card with the head painted on
 const personCard = [P2.roughen([[-0.17, 0], [0.17, 0], [0.12, 0.38], [0.09, 0.5], [-0.09, 0.5], [-0.12, 0.38]], rnd), (P) => { P.fill('#33302c'); P.draw(() => { const { box, g } = P; g.fillStyle = '#33302c'; g.beginPath(); g.arc((box.x0 + box.x1) / 2, box.y1 - box.h * 0.06, box.w * 0.17, 0, 7); g.fill(); }); }];
@@ -558,34 +604,40 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
   const panel = (w, h, seed) => { const r = P2.rng(seed), sh = w * 0.3; return { pts: [[-w / 2, 0], [w / 2, 0], [w / 2 + sh, h * 0.9], [w * 0.12 + sh, h], [w * 0.0 + sh, h * 0.74], [-w * 0.28 + sh, h * 0.86], [-w / 2 + sh, h * (0.7 + 0.1 * r())]], holes: [rect(-w * 0.22 + sh * 0.35, h * 0.22, w * 0.18, h * 0.14), rect(w * 0.1 + sh * 0.35, h * 0.22, w * 0.18, h * 0.14), rect(-w * 0.08 + sh * 0.65, h * 0.55, w * 0.16, h * 0.13)] }; };
   const beam = (L, seed) => { const r = P2.rng(seed), a = 0.5, c = Math.cos(a), sn = Math.sin(a), t = 0.9; const base = [[0, 0], [L, 0.1], [L + 0.5, t * 0.6], [L - 0.2, t * 1.2], [L * 0.4, t * 1.05], [L * 0.32, t * 1.5], [0.4, t], [-0.3, t * 0.4]]; return { pts: base.map(([x, y]) => [x * c - y * sn, x * sn + y * c]), holes: [] }; };
   const chunk = (w, h, seed) => { const r = P2.rng(seed); return { pts: [[-w / 2, 0], [w / 2, 0], [w * 0.48, h * 0.55], [w * 0.2, h * (0.8 + 0.2 * r())], [-w * 0.05, h * 0.62], [-w * 0.28, h], [-w / 2, h * 0.45]], holes: [] }; };
-  // [frame-x anchor, depth offset, kind, w, h, seed, yaw, colour]: back layer lightest, rubble nearest the camera
-  // round 6 (MAX): all ruins sit at the left and right edges of the frame - the centre of the foreground stays clear.
-  // Per side: back tall building, a mid building a step nearer, then leaning panel, beam and rubble, back-high -> front-low.
+  // [frame-x anchor, depth offset, kind, w, h, seed, yaw, colour]
+  // round 7 (MAX): the ruins hug the avenue's near edge (world z ~ 15-21, not at the frame bottom), scattered unevenly (uneven x, depth, yaw, size - no
+  // tidy rows), in deep blues; left and right sides only, the middle stays open (round 6 rule).
+  const RZ = 17.2;
   for (const [sx, dz, kind, w, h, seed, yaw, col] of [
-    [-1.15, -1.2, 'bld', 17, 17, 541, 0.3, '#3a4558'], [1.15, -0.8, 'bld', 16, 16, 551, -0.28, '#3a4558'],
-    [-0.9, 1.2, 'bld', 15, 10.5, 511, 0.12, '#2b3447'], [0.9, 1.6, 'bld', 14, 10, 531, -0.1, '#2b3447'],
-    [-0.8, 3.2, 'panel', 9, 7, 561, 0.5, '#202838'], [0.8, 3.5, 'panel', 8.5, 6.5, 571, -0.45, '#202838'],
-    [-0.97, 3.0, 'beam', 10, 0, 581, 0.15, '#202838'], [0.97, 3.2, 'beam', 9.5, 0, 591, -0.2, '#202838'],
-    [-0.7, 3.8, 'chunk', 5, 2.6, 601, 0.1, '#1a212e'], [0.7, 4.0, 'chunk', 4.8, 2.5, 611, -0.2, '#1a212e']]) {
+    [-1.18, -1.9, 'bld', 17, 17, 541, 0.34, '#2a4170'], [-0.80, 0.4, 'bld', 12, 9, 511, -0.22, '#223562'],
+    [-1.00, 2.4, 'panel', 8.5, 6.5, 561, 0.62, '#1a2a52'], [-0.82, 1.6, 'beam', 9, 0, 581, 0.05, '#1a2a52'], [-0.86, 3.5, 'chunk', 4.6, 2.4, 601, 0.3, '#131f40'],
+    [1.12, -2.4, 'bld', 15, 16, 551, -0.3, '#2a4170'], [0.80, -0.5, 'bld', 11, 8, 531, 0.2, '#223562'],
+    [0.95, 1.3, 'panel', 9, 7, 571, -0.55, '#1a2a52'], [1.06, 3.0, 'beam', 10, 0, 591, -0.35, '#1a2a52'], [0.86, 2.7, 'chunk', 5, 2.6, 611, 0.15, '#131f40']]) {
     const g = kind === 'bld' ? ruinBuilding(w, h, seed) : kind === 'panel' ? panel(w, h, seed) : kind === 'beam' ? beam(w, seed) : chunk(w, h, seed);
     const hh = Math.max(...g.pts.map((q) => q[1]));
     const p = H.groundAt(sx, -1); if (!p) continue;
     const card = P3.makeCard(g.pts, { ...cardOpts(), seed, paint: ruinPaint(col), pxPerUnit: 26, holes: g.holes });
-    place(card, hh, p.x, p.z + dz, yaw);
+    place(card, hh, p.x, RZ + dz, yaw);
   }
 }
 
-// ---------- three paper clouds in the night sky (round 6): flat silhouette cards, drifting very slowly ----------
+// ---------- paper clouds in three parallax layers (round 7): far = slowest, near = fastest, all drifting the same way ----------
+// layer: 0 far (behind the towers), 1 mid, 2 near (high above the camera side, big, dark, only brushing the top corners); [x, y, z, width, seed, layer]
 anim.clouds = [];
-for (const [cx, cy, cz, cw, seed] of [[-27, 6.5, -39, 15, 701], [8, 8.5, -40, 18, 711], [34, 6, -38, 12, 721]]) {
-  const c = P3.makeCard(P2.shape.mound(P2.rng(seed), { w: cw, h: cw * 0.38, lobes: 7, depth: 0.28 }), { ...cardOpts(), seed, pxPerUnit: 18, paint: (P) => { P.fill('#4a5a96'); P.innerShade('#26305e', { alpha: 0.5, blurPx: 6 }); } });
-  c.traverse((o) => { o.castShadow = false; o.receiveShadow = false; }); c.position.set(cx, cy, cz); c.visible = false; c.userData.base = [cx, cy, cz, seed % 7]; H.scene.add(c); anim.clouds.push(c);
+const CLOUD_L = [{ v: 0.2, wrap: 58, col: '#4a5a96', sh: '#26305e' }, { v: 0.55, wrap: 46, col: '#3b4a84', sh: '#1d2650' }, { v: 1.2, wrap: 32, col: '#2d3a6c', sh: '#171e42' }];
+for (const [cx, cy, cz, cw, seed, ly] of [[-27, 6.5, -39, 15, 701, 0], [8, 8.5, -40, 18, 711, 0], [34, 6, -38, 12, 721, 0],
+  [-18, PORTRAIT ? 27 : 23, -12, 13, 731, 1], [24, PORTRAIT ? 28.5 : 24.5, -10, 10, 741, 1],
+  [-12, PORTRAIT ? 58 : 46, 24, 12, 751, 2], [30, PORTRAIT ? 54 : 44.5, 22, 9, 761, 2]]) {
+  const L = CLOUD_L[ly];
+  const c = P3.makeCard(P2.shape.mound(P2.rng(seed), { w: cw, h: cw * 0.38, lobes: 7, depth: 0.28 }), { ...cardOpts(), seed, pxPerUnit: 18, paint: (P) => { P.fill(L.col); P.innerShade(L.sh, { alpha: 0.5, blurPx: 6 }); } });
+  c.traverse((o) => { o.castShadow = false; o.receiveShadow = false; }); c.position.set(cx, cy, cz); c.visible = false; c.userData.base = [cx, ly]; H.scene.add(c); anim.clouds.push(c);
 }
 
 // ---------- life: smoke from the burning tower, dust at the feet ----------
 if (!flags.TEST) {
   const life = createLife({ scene: H.scene, camera: H.camera, heroHeight: H.heroHeight, seed: 12, wind: [0.9, 0.25] });
   const smokePuffs = life.puffs({ at: [[burnPos[0], burnH + 0.6, burnPos[1]], [8, 18.6, -25]], perEmitter: 5, life: 5.5, rise: 0.55, size: [0.7, 1.6], colors: ['#6a6258', '#7d766a', '#57524a'] });
+  const sidePuffs = life.puffs({ at: anim.sideFires.map((f) => f.at), perEmitter: 3, life: 4.8, rise: 0.5, size: [0.5, 1.2], colors: ['#6a6258', '#7d766a', '#57524a'] });
   life.cloudShadows({ count: 3 });
   life.reset(H.target);
   const lifeGroup = H.scene.getObjectByName('life');
@@ -622,10 +674,33 @@ if (!flags.TEST) {
     for (const f of anim.flameVis || []) f.visible = stageFlame;
     if (anim.smokeMound) { anim.smokeMound.visible = stageSmoke; anim.smokeMound.scale.setScalar(Math.max(0.02, smokeK)); }
     if (smokePuffs) smokePuffs.ramp = smokeK;
+    if (sidePuffs) sidePuffs.ramp = smokeK;
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     if (live && stageSmoke) life.update(dt, H.target);
-    (anim.clouds || []).forEach((c) => { c.visible = fx; c.position.x = c.userData.base[0] + Math.sin(tt * 0.035 + c.userData.base[3]) * 4; });
-    for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; c.g.userData.follow?.(openK); }
+    (anim.clouds || []).forEach((c) => { const L = CLOUD_L[c.userData.base[1]]; c.visible = fx; c.position.x = (((c.userData.base[0] + L.v * tt + L.wrap) % (2 * L.wrap)) + 2 * L.wrap) % (2 * L.wrap) - L.wrap; });
+    for (const c of anim.cars) { const raw = c.x0 + c.v * tt; c.h.group.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
+    if (anim.truck) {   // fire engine: enters AFTER fire and smoke, parks, then sprays; stays (spraying) until the world folds
+      const TR = anim.truck, g = TR.h.group, sf = anim.sideFires[0];
+      if (openK > 0.5 && smokeClock < TRK.T0) TR.latched = false;
+      if (smokeClock >= TRK.T0) TR.latched = true;
+      g.visible = TR.latched;
+      if (TR.latched && openK > 0.5) { const k = Math.min(1, (smokeClock - TRK.T0) / TRK.TD); g.position.z = TRK.ZP + (TRK.Z0 - TRK.ZP) * (1 - k) * (1 - k); }
+      const sprayK = fx && TR.latched ? sstep(TRK.TS, TRK.TS + 0.8, smokeClock) : 0;
+      const nz = [TRK.X, 2.7, TRK.ZP - 1.6], tg = [sf.at[0], sf.at[1] - 0.6, sf.at[2] + 0.5], peak = 6.5;   // nozzle (ladder tip) -> flames, with a big arch between
+      for (const im of TR.drops) im.visible = sprayK > 0.01;
+      if (sprayK > 0.01) {
+        const q = H.camera.quaternion, cd = _camD.set(0, 0, 1).applyQuaternion(q);
+        for (let i = 0; i < TRK.ND; i++) {
+          const u = (i / TRK.ND + smokeClock * 0.9) % 1, wob = Math.sin(i * 12.9 + smokeClock * 7) * 0.18 * u, sc = (1.0 + 1.1 * u) * sprayK;
+          _camP.set(nz[0] + (tg[0] - nz[0]) * u + wob, nz[1] + (tg[1] - nz[1]) * u + peak * 4 * u * (1 - u), nz[2] + (tg[2] - nz[2]) * u + wob);
+          _camS.set(sc, sc, sc); TR.drops[0].setMatrixAt(i, _camM.compose(_camP, q, _camS));
+          _camP.addScaledVector(cd, 0.12); TR.drops[1].setMatrixAt(i, _camM.compose(_camP, q, _camS));
+        }
+        for (const im of TR.drops) im.instanceMatrix.needsUpdate = true;
+      }
+      TR.splash.forEach((m, i) => { m.visible = sprayK > 0.01; if (!m.visible) return; m.position.set(tg[0] + (i - 1) * 0.7, tg[1] - 0.3 + i * 0.35, tg[2] + 0.5); m.scale.setScalar((1.5 + 0.5 * Math.sin(smokeClock * 9 + i * 2.1)) * sprayK); m.quaternion.copy(H.camera.quaternion); });
+      sf.node.scale.setScalar(1 - 0.55 * sstep(TRK.TS + 1.5, TRK.TS + 9, smokeClock));   // the soaked fire dies down to ~45%
+    }
     for (const m of anim.missiles) {
       if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.cur = -1; continue; }
       let active = false;
