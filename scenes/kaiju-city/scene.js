@@ -570,9 +570,9 @@ anim.helis = [];
     g.scale.setScalar(1.0); H.scene.add(g);
     return { g, rotor, tail, lamp: new THREE.Vector3(1.9, -0.75, 0) };
   };
-  // each helicopter shares an orbit rate with one jet and sits 3 rad (about 170 deg) behind/ahead of it, so it NEVER meets that jet; against the other jet the heights differ by >= 2.5 (helicopter A 28.4 vs jets 24 and 27; B 23.4 with its rotor at 24.9, under the 27 jet's low point 26.2)
+  // each helicopter shares an orbit rate with one jet and sits 3 rad (about 170 deg) behind/ahead of it, so it NEVER meets that jet; against the other jet the heights differ by >= 2.5 (helicopter A 28.4 vs jets 24 and 27; B 22.2, whose rotor disc tops out near 24.3 even at its bob peak, under the banked 27 jet's lowest wing tip at about 25.4 (R9-01: measured by surface sampling))
   anim.helis.push(Object.assign(mkHeli(1101), { r: 30.5, h: 28.4, speed: 0.16, dir: -1, phase: 5.5, aimW: 0.55, aimPh: 0.0 }));
-  anim.helis.push(Object.assign(mkHeli(1121), { r: 26.6, h: 23.4, speed: 0.22, dir: 1, phase: 3.1, aimW: -0.47, aimPh: 2.2 }));
+  anim.helis.push(Object.assign(mkHeli(1121), { r: 26.6, h: 22.2, speed: 0.22, dir: 1, phase: 3.1, aimW: -0.47, aimPh: 2.2 }));
   for (const hl of anim.helis) hl.g.visible = false;
 }
 
