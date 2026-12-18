@@ -36,6 +36,28 @@ const block = (w, d, h, paints, seed = 1) => {
   const g = new THREE.Group(); inner.position.z = d / 2; g.add(inner); return g;
 };
 const place = (node, height, x, z, yaw = 0, extra = {}) => popup(null, null, { node, height, x, z, yaw, ...extra });
+// Claude's flatten hookup (box-unfold research, 2026-12-18; MAX: buildings try this first): prismFold
+// already squashes a box flat via userData.follow, but hinge() only calls follow on the DIRECT child,
+// and block() wraps the prismFold in a Group, so it was never called. foldable() adds a recursive
+// follow to a wrapper: it forwards p to every child's follow AND eases each part's z/rotation back
+// to zero as p -> 0 (parts would otherwise end up sunk or floating once the group tips over).
+const foldable = (root) => {
+  if (root.userData.follow) return root;        // prismFold / boxFold fold themselves
+  const base = [...root.children]
+    .sort((a, b) => a.position.z - b.position.z)
+    .map((o, i) => ({ o, z: o.position.z, rx: o.rotation.x, ry: o.rotation.y, layer: i * 0.02 }));
+  base.forEach(({ o }) => { if (!o.isMesh) foldable(o); });
+  root.userData.follow = (p) => {
+    const e = THREE.MathUtils.smoothstep(p, 0, 0.35);
+    for (const b of base) {
+      b.o.position.z = THREE.MathUtils.lerp(b.layer, b.z, e);
+      b.o.rotation.x = b.rx * e;
+      b.o.rotation.y = b.ry * e;
+      b.o.userData.follow?.(p);
+    }
+  };
+  return root;
+};
 
 // ---------- printed ground: river, streets, plaza rubble ----------
 H.printGround(({ g, ppu, X, Z, rnd, washes, torn, drifts }) => {
@@ -206,14 +228,14 @@ H.spots.kaiju = [0, -3, 10, 36];
 
 // ---------- towers ----------
 const tower = (x, z, h, base, seed, o = {}) => {
-  // Crossed-card towers (MAX, 2026-12-18): two windowed cards crossing at the footprint centre, each on
-  // its own popup hinge, so towers fold perfectly FLAT like the harbour houses. Boxes remain only for
-  // the monster, tanks and cars. back:'mirror' prints the window grid on both faces for the 360 orbit.
-  const Hh = h * 1.12, W = o.w || 8.2;
-  const pts = [[-W / 2, 0], [W / 2, 0], [W / 2, Hh], [-W / 2, Hh]];
-  const mk = (sd) => { const m = P3.makeCard(pts, { ...cardOpts(), seed: sd, paint: towerPaint(base, sd, o), back: 'mirror', pxPerUnit: 40 }); if (o.lean) m.rotation.z = o.lean; return m; };
-  place(mk(seed), Hh, x, z, o.yaw || 0);
-  place(mk(seed + 31), Hh, x, z, (o.yaw || 0) + Math.PI / 2);
+  // Box towers again (MAX, 2026-12-18 morning: he wants the original boxy buildings back, not the
+  // overnight crossed cards). Flattening is Claude's hookup instead: foldable() connects the hinge to
+  // the prismFold inside block(), so a box tower now squashes flat when the world folds.
+  const paints = { wall: towerPaint(base, seed, o), roof: roofPaint(base) };
+  const node = block(o.w || 8.2, o.d || 8.2, h * 1.12, paints, seed);
+  const g = new THREE.Group(); g.add(node); if (o.lean) { node.rotation.z = o.lean; node.position.y = -h * Math.abs(o.lean) * 0.4; }
+  place(foldable(g), h * 1.12, x, z, o.yaw || 0);
+  return g;
 };
 tower(-32, -22, 14, C.towerA, 101); tower(-13, -24, 11, C.towerB, 103); tower(8, -25, 16, C.towerA, 105);
 tower(20, -23, 12, C.towerC, 107); tower(38, -24, 15, C.towerB, 109); tower(-36, -6, 12, C.towerC, 111);
@@ -225,10 +247,8 @@ H.spots.city = [27, -19, 0, 22];
 // the burning tower: flames attached at its roof, paper smoke climbing
 const burnPos = [-24, -18], burnH = 15;
 {
-  const bpts = [[-4.1, 0], [4.1, 0], [4.1, burnH], [-4.1, burnH]];
-  place(P3.makeCard(bpts, { ...cardOpts(), seed: 131, paint: towerPaint(C.towerA, 131, { broken: true }), back: 'mirror', pxPerUnit: 40 }), burnH, burnPos[0], burnPos[1], 0.2);
-  place(P3.makeCard(bpts, { ...cardOpts(), seed: 162, paint: towerPaint(C.towerA, 162, { broken: true }), back: 'mirror', pxPerUnit: 40 }), burnH, burnPos[0], burnPos[1], 0.2 + Math.PI / 2);
   const tg = new THREE.Group();
+  tg.add(block(8.2, 8.2, burnH, { wall: towerPaint(C.towerA, 131, { broken: true }), roof: roofPaint(C.towerA) }, 131));   // box again (MAX), foldable below
   const flamePts = (w, h) => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push([-Math.sin(t * Math.PI) * w * (1 - t * 0.55) - w * 0.12 * Math.sin(t * 9), t * h]); } for (let i = 10; i >= 0; i--) { const t = i / 10; p.push([Math.sin(t * Math.PI) * w * (1 - t * 0.55) * 0.8, t * h]); } return p; };
   const flame = (w, h, col) => P3.makeCard(flamePts(w, h), { ...cardOpts(), seed: 141 + Math.round(w * 10), paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.35, blurPx: 4 }); } });
   for (const [fx, fz, s] of [[-1.6, 0.4, 1], [1.4, -0.8, 0.8], [0.2, 1.6, 0.65]]) {
@@ -238,7 +258,7 @@ const burnPos = [-24, -18], burnH = 15;
     const fx2 = flame(1.7 * s, 3.6 * s, '#e8641e'); fx2.position.set(fx, burnH - 0.2, fz); fx2.rotation.y = Math.PI / 2; tg.add(fx2);
     anim.flames.push(f1, f2, f3, fx2); anim.flameVis.push(f1, f2, f3, fx2);
   }
-  place(tg, burnH + 3, burnPos[0], burnPos[1], 0.2);
+  place(foldable(tg), burnH + 3, burnPos[0], burnPos[1], 0.2);
   H.lamp(burnPos[0], burnH + 2, burnPos[1] + 2, 1.4, 16);
 }
 // smoke mounds climbing from the burning tower (attached to a wrapper at the tower)
@@ -450,7 +470,12 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
 {
   const silPaint = (P) => { P.fill('#151920'); P.marks('speckle', { color: 'rgba(6,8,10,0.5)', alpha: 0.4, size: 0.07 }); P.innerShade('#05070a', { alpha: 0.6, blurPx: 8 }); };
   const skyline = (w, h, seed) => { const r = P2.rng(seed); const pts = [[-w / 2, 0]]; const peaks = 6; for (let i = 0; i <= peaks; i++) { const px = -w / 2 + w * i / peaks; pts.push([px, h * (0.45 + r() * 0.55) * (i === 0 || i === peaks ? 0.72 : 1)]); if (i < peaks) pts.push([px + w / peaks * 0.5, h * (0.3 + r() * 0.3)]); } pts.push([w / 2, 0]); return pts; };
-  const silCluster = (w, h, seed) => { const g = new THREE.Group(); g.add(P3.makeCard(skyline(w, h, seed), { ...cardOpts(), seed, paint: silPaint })); const b = P3.makeCard(skyline(w, h, seed + 3), { ...cardOpts(), seed: seed + 3, paint: silPaint }); b.rotation.y = Math.PI / 2; g.add(b); return g; };
+  // boxy wreckage (MAX, 2026-12-18 morning: no more crossed cards here either) - three dark boxes of
+  // staggered heights read as a collapsed tower's remains; the jagged skyline outline is gone with the cross
+  const silCluster = (w, h, seed) => { const g = new THREE.Group(); const r = P2.rng(seed);
+    const seg = (sw, sh, ox, oz, sd) => { const b = block(sw, sw * 0.9, sh, { wall: silPaint, roof: silPaint }, sd); b.position.set(ox, 0, oz); g.add(b); };
+    seg(w * 0.42, h * (0.55 + r() * 0.2), -w * 0.27, 0, seed); seg(w * 0.36, h, w * 0.05, -0.4, seed + 3); seg(w * 0.4, h * (0.4 + r() * 0.25), w * 0.3, 0.3, seed + 6);
+    return foldable(g); };
   for (const [sx, dz, w, h, seed] of [[-0.88, 0.8, 30, 16, 501], [0.95, 2, 22, 11, 521]]) {
     const p = H.groundAt(sx, -1); if (!p) continue;
     place(silCluster(w, h, seed), h, p.x, p.z + dz, sx < 0 ? 0.35 : -0.3);
