@@ -288,7 +288,7 @@ const monster = new THREE.Group();
     for (const [n, v] of easeRx) n.rotation.x = v * e;
   };
 }
-place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
+anim.monsterH = place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
 H.spots.kaiju = [0, -3, 10, 36];
 // breath ground-spread: two flat flame discs where the beam lands, scaled by the driver during the breath
 {
@@ -434,7 +434,8 @@ for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16,
 }
 // ---------- fire engine (round 7, MAX): after the fire and its smoke are up, an engine drives in and sprays a big arc of water at a wall fire ----------
 const _camD = new THREE.Vector3(), _camP = new THREE.Vector3(), _camS = new THREE.Vector3(), _camM = new THREE.Matrix4();
-const TRK = { X: 14.6, Z0: -32, ZP: -8, T0: 3.0, TD: 4.4, TS: 7.8, ND: 34 };   // round 7 fix (MAX): the engine comes out of the gap between the two towers behind the target (the side street's far end, x 12-16 between (8,-25) and (20,-23)), drives SOUTH down the side street and parks at z -8 - it never touches the avenue; T* are seconds on the entrance clock smokeClock (0 = the moment the fires catch)
+const _rP = Array.from({ length: 27 }, () => new THREE.Vector3()), _rT = new THREE.Vector3(), _rS = new THREE.Vector3(), _rS2 = new THREE.Vector3(), _rC = new THREE.Vector3();
+const TRK = { X: 14.6, Z0: -22.6, ZP: -8, T0: 3.0, TD: 4.4, TS: 7.8, ND: 76 };   // round 7 fix (MAX): the engine comes out of the gap between the two towers behind the target (the side street's far end, x 12-16 between (8,-25) and (20,-23)), drives SOUTH down the side street and parks at z -8 - it never touches the avenue; T* are seconds on the entrance clock smokeClock (0 = the moment the fires catch)
 {
   const rp = (col, win) => (P) => { P.fill(col); P.draw(() => { const { box, g } = P; g.fillStyle = '#efe6d0'; g.fillRect(box.x0, box.y0 + box.h * 0.44, box.w, box.h * 0.09); if (win) { g.fillStyle = P2.rgba('#2c3840', 0.9); g.fillRect(box.x0 + box.w * 0.14, box.y0 + box.h * 0.55, box.w * 0.72, box.h * 0.28); } }); P.innerShade('#2a0a08', { alpha: 0.35, blurPx: 3 }); };
   const tr = new THREE.Group();
@@ -442,13 +443,22 @@ const TRK = { X: 14.6, Z0: -32, ZP: -8, T0: 3.0, TD: 4.4, TS: 7.8, ND: 34 };   /
   const cabB = block(2.5, 2.0, 1.5, { wall: rp('#b02d24', true), roof: rp('#b02d24', false) }, 303); cabB.position.z = 2.2; tr.add(cabB);
   const ladB = block(0.9, 4.2, 0.4, { wall: rp('#d9d3c0', false), roof: rp('#d9d3c0', false) }, 305); ladB.position.set(0, 1.9, -1.2); tr.add(ladB);
   const hg = place(foldable(tr), 2.6, TRK.X, TRK.Z0, 0); hg.group.visible = false;
-  // water: a dense chain of flat droplet cards along a high parabola (billboards), plus splash mounds on the fire
+  // water: TWO CROSSED RIBBONS along the parabola (round 8 rework, Muse per MAX "the stream looks weird"): a continuous
+  // paper band, thin at the nozzle and spreading as it falls - billboard discs read as a string of glowing beads from every angle,
+  // a crossed ribbon reads as a paper stream from every angle (same trick as the crossed explosion cards)
   const waterPaint = (P) => { P.fill('#a9dcff'); P.innerShade('#4b8fc4', { alpha: 0.5, blurPx: 3 }); };
-  // droplets: two InstancedMeshes (blue rim + pale core) = 2 draw calls for the whole stream (billboarded each frame by the driver)
-  const mkInst = (col, rad) => { const im = new THREE.InstancedMesh(new THREE.CircleGeometry(rad, 10), new THREE.MeshBasicMaterial({ color: col, toneMapped: false }), TRK.ND); im.frustumCulled = false; im.visible = false; H.scene.add(im); return im; };
-  const drops = [mkInst('#5aa6dc', 0.55), mkInst('#d6f1ff', 0.32)];
+  const SEG = 26;
+  const mkRibbon = () => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((SEG + 1) * 2 * 3), 3));
+    const idx = []; for (let i = 0; i < SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    geo.setIndex(idx);
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#8fc7ec', toneMapped: true, side: THREE.DoubleSide, transparent: true, opacity: 0.94 }));
+    m.frustumCulled = false; m.visible = false; H.scene.add(m); return m;
+  };
+  const ribbons = [mkRibbon(), mkRibbon()];
   const splash = []; for (let i = 0; i < 3; i++) { const m = P3.makeCard(P2.shape.mound(P2.rng(320 + i), { w: 2.4, h: 1.3, lobes: 6, depth: 0.25 }), { ...cardOpts(), seed: 320 + i, paint: waterPaint, glowColor: '#8fd0ff', glow: 0.5 }); m.traverse((o) => { o.castShadow = false; }); m.visible = false; H.scene.add(m); splash.push(m); }
-  anim.truck = { h: hg, latched: false, drops, splash };
+  anim.truck = { h: hg, latched: false, ribbons, splash, SEG };
 }
 // tiny fleeing people on the avenue and sidewalks: body card with the head painted on
 const personCard = [P2.roughen([[-0.17, 0], [0.17, 0], [0.12, 0.38], [0.09, 0.5], [-0.09, 0.5], [-0.12, 0.38]], rnd), (P) => { P.fill('#33302c'); P.draw(() => { const { box, g } = P; g.fillStyle = '#33302c'; g.beginPath(); g.arc((box.x0 + box.x1) / 2, box.y1 - box.h * 0.06, box.w * 0.17, 0, 7); g.fill(); }); }];
@@ -607,7 +617,7 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
   // [frame-x anchor, depth offset, kind, w, h, seed, yaw, colour]
   // round 7 (MAX): the ruins hug the avenue's near edge (world z ~ 15-21, not at the frame bottom), scattered unevenly (uneven x, depth, yaw, size - no
   // tidy rows), in deep blues; left and right sides only, the middle stays open (round 6 rule).
-  const RZ = 17.2;
+  const RZ = 20.4;   // round 8 (MAX): NOT on the road - the avenue asphalt is z 9..17 with its sidewalk at 17..17.8, so the ruins now sit on the near verge past the sidewalk (z ~17.9..23)
   for (const [sx, dz, kind, w, h, seed, yaw, col] of [
     [-1.18, -1.9, 'bld', 17, 17, 541, 0.34, '#2a4170'], [-0.80, 0.4, 'bld', 12, 9, 511, -0.22, '#223562'],
     [-1.00, 2.4, 'panel', 8.5, 6.5, 561, 0.62, '#1a2a52'], [-0.82, 1.6, 'beam', 9, 0, 581, 0.05, '#1a2a52'], [-0.86, 3.5, 'chunk', 4.6, 2.4, 601, 0.3, '#131f40'],
@@ -637,7 +647,16 @@ for (const [cx, cy, cz, cw, seed, ly] of [[-27, 6.5, -39, 15, 701, 0], [8, 8.5, 
 if (!flags.TEST) {
   const life = createLife({ scene: H.scene, camera: H.camera, heroHeight: H.heroHeight, seed: 12, wind: [0.9, 0.25] });
   const smokePuffs = life.puffs({ at: [[burnPos[0], burnH + 0.6, burnPos[1]], [8, 18.6, -25]], perEmitter: 5, life: 5.5, rise: 0.55, size: [0.7, 1.6], colors: ['#6a6258', '#7d766a', '#57524a'] });
-  const sidePuffs = life.puffs({ at: anim.sideFires.map((f) => f.at), perEmitter: 3, life: 4.8, rise: 0.5, size: [0.5, 1.2], colors: ['#6a6258', '#7d766a', '#57524a'] });
+  const sidePuffs = life.puffs({ at: anim.sideFires.slice(1).map((f) => f.at).concat([[36, 15.6, -4], [-13, 13.3, -24]]),   // + the roof fires of the right-hand tower (36,-4) and the rear-left tower (-13,-24), which had no smoke of their own
+     perEmitter: 3, life: 4.8, rise: 0.5, size: [0.5, 1.2], colors: ['#6a6258', '#7d766a', '#57524a'] });
+  // round 8 (Muse, per MAX): the fire engine's target fire gets its OWN smoke on a tilt-marker (same trick as the ground fires),
+  // so its smoke follows the burn/sprayed-out/reignite cycle instead of puffing from a flameless wall while the fire is out
+  const trkMark = new THREE.Object3D(); trkMark.position.set(anim.sideFires[0].at[0], anim.sideFires[0].at[1] + 0.4, anim.sideFires[0].at[2]); H.scene.add(trkMark);
+  const targetPuffs = life.puffs({ at: [{ object: trkMark, offset: [0, 0, 0] }], perEmitter: 3, life: 4.8, rise: 0.5, size: [0.5, 1.2], colors: ['#6a6258', '#7d766a', '#57524a'] });
+  // ground fires (breath landing x3, sweep trail x3): small dark puffs from moving emitters (marker objects riding each fire; tilted = off), ramped in after the flames
+  const gFires = [...anim.groundFires, ...anim.trailFires];
+  const gMarks = gFires.map(() => { const o = new THREE.Object3D(); H.scene.add(o); return o; });
+  const groundPuffs = life.puffs({ at: gMarks.map((o) => ({ object: o, offset: [0, 0, 0] })), perEmitter: 2, life: 3.2, rise: 0.55, size: [0.35, 0.8], colors: ['#5a544c', '#6a6258', '#4c4842'] });
   life.cloudShadows({ count: 3 });
   life.reset(H.target);
   const lifeGroup = H.scene.getObjectByName('life');
@@ -675,31 +694,50 @@ if (!flags.TEST) {
     if (anim.smokeMound) { anim.smokeMound.visible = stageSmoke; anim.smokeMound.scale.setScalar(Math.max(0.02, smokeK)); }
     if (smokePuffs) smokePuffs.ramp = smokeK;
     if (sidePuffs) sidePuffs.ramp = smokeK;
+    if (targetPuffs) targetPuffs.ramp = smokeK;
+    if (groundPuffs) { groundPuffs.ramp = sstep(0.4, 2.4, cyc - (11.2 + D)); gFires.forEach((f, i) => { gMarks[i].position.set(f.position.x, 1.3, f.position.z); gMarks[i].rotation.x = f.visible && live ? 0 : Math.PI; }); }
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     if (live && stageSmoke) life.update(dt, H.target);
     (anim.clouds || []).forEach((c) => { const L = CLOUD_L[c.userData.base[1]]; c.visible = fx; c.position.x = (((c.userData.base[0] + L.v * tt + L.wrap) % (2 * L.wrap)) + 2 * L.wrap) % (2 * L.wrap) - L.wrap; });
     for (const c of anim.cars) { const raw = c.x0 + c.v * tt; c.h.group.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
     if (anim.truck) {   // fire engine: enters AFTER fire and smoke, parks, then sprays; stays (spraying) until the world folds
       const TR = anim.truck, g = TR.h.group, sf = anim.sideFires[0];
-      if (openK > 0.5 && smokeClock < TRK.T0) TR.latched = false;
+      if (openK > 0.5 && smokeClock < TRK.T0) { TR.latched = false; TR.sc = 0; }
       if (smokeClock >= TRK.T0) TR.latched = true;
-      g.visible = TR.latched;
-      if (TR.latched && openK > 0.5) { const k = Math.min(1, (smokeClock - TRK.T0) / TRK.TD); g.position.z = TRK.ZP + (TRK.Z0 - TRK.ZP) * (1 - k) * (1 - k); }
-      const sprayK = fx && TR.latched ? sstep(TRK.TS, TRK.TS + 0.8, smokeClock) : 0;
+      g.visible = TR.latched; if (openK > 0.5 && smokeClock >= TRK.T0) TR.sc = sstep(TRK.T0, TRK.T0 + 0.7, smokeClock); g.scale.setScalar(Math.max(0.02, TR.sc ?? 0));   // R7-03: it unfolds out of the gap mouth (starts inside the side street, z -22.6), never on the river side
+      if (TR.latched && openK > 0.5) { const k = Math.min(1, (smokeClock - TRK.T0) / TRK.TD); g.position.z = TRK.ZP + (TRK.Z0 - TRK.ZP) * (1 - k) * (1 - k); g.position.x = 14.0 + (TRK.X - 14.0) * sstep(-19, -13, g.position.z); }   // x 14.0 inside the 3.8-wide gap (towers' edges at x 12.1 and 15.9), easing to 14.6 once out of it
+      // round 8 (MAX): the target fire CYCLES - it burns, the engine sprays it down to nothing, the water stops,
+      // it smoulders a few seconds, then flares up again and the spraying resumes (period 14.5 s from first spray)
+      const cycT = smokeClock - TRK.TS, cc = cycT > 0 ? cycT % 14.5 : -1;
+      const fireK = cc < 0 ? 1 : cc < 1.5 ? 1 : cc < 6.0 ? 1 - sstep(1.5, 6.0, cc) : cc < 9.5 ? 0 : cc < 11.5 ? sstep(9.5, 11.5, cc) : 1;
+      let sprayK = 0;
+      if (fx && TR.latched && cc >= 0) sprayK = cc < 6.8 ? 1 - sstep(6.0, 6.8, cc) : sstep(11.0, 11.6, cc);   // water runs while the fire is up, lingers 0.8 s after it dies, pauses, resumes as it reignites
+      if (fx && TR.latched && cycT > 0 && cycT < 0.8) sprayK = Math.min(sprayK, sstep(0, 0.8, cycT));   // first-ever ramp-in only
       const nz = [TRK.X, 2.7, TRK.ZP - 1.6], tg = [sf.at[0], sf.at[1] - 0.6, sf.at[2] + 0.5], peak = 6.5;   // nozzle (ladder tip) -> flames, with a big arch between
-      for (const im of TR.drops) im.visible = sprayK > 0.01;
+      for (const rb of TR.ribbons) rb.visible = sprayK > 0.01;
       if (sprayK > 0.01) {
-        const q = H.camera.quaternion, cd = _camD.set(0, 0, 1).applyQuaternion(q);
-        for (let i = 0; i < TRK.ND; i++) {
-          const u = (i / TRK.ND + smokeClock * 0.9) % 1, wob = Math.sin(i * 12.9 + smokeClock * 7) * 0.18 * u, sc = (1.0 + 1.1 * u) * sprayK;
-          _camP.set(nz[0] + (tg[0] - nz[0]) * u + wob, nz[1] + (tg[1] - nz[1]) * u + peak * 4 * u * (1 - u), nz[2] + (tg[2] - nz[2]) * u + wob);
-          _camS.set(sc, sc, sc); TR.drops[0].setMatrixAt(i, _camM.compose(_camP, q, _camS));
-          _camP.addScaledVector(cd, 0.12); TR.drops[1].setMatrixAt(i, _camM.compose(_camP, q, _camS));
+        _rC.set(0, 0, 1).applyQuaternion(H.camera.quaternion);   // camera forward
+        for (let i = 0; i <= TR.SEG; i++) {
+          const u = i / TR.SEG, wob = Math.sin(smokeClock * 1.6 + u * 5.0) * 0.6 * u * (1 - u);   // the whole arc sways gently
+          _rP[i].set(nz[0] + (tg[0] - nz[0]) * u + wob, nz[1] + (tg[1] - nz[1]) * u + peak * 4 * u * (1 - u), nz[2] + (tg[2] - nz[2]) * u + wob);
         }
-        for (const im of TR.drops) im.instanceMatrix.needsUpdate = true;
+        for (let r = 0; r < 2; r++) {
+          const pos = TR.ribbons[r].geometry.attributes.position;
+          for (let i = 0; i <= TR.SEG; i++) {
+            const u = i / TR.SEG, p = _rP[i];
+            _rT.subVectors(_rP[Math.min(TR.SEG, i + 1)], _rP[Math.max(0, i - 1)]).normalize();
+            _rS.crossVectors(_rT, _rC); if (_rS.lengthSq() < 0.001) _rS.set(1, 0, 0); else _rS.normalize();   // ribbon 0: camera-facing width
+            _rS2.crossVectors(_rT, _rS).normalize();   // ribbon 1: the perpendicular width (the cross)
+            const sd = r === 0 ? _rS : _rS2, w = (0.30 + 1.05 * Math.pow(u, 1.2)) * (0.9 + 0.13 * Math.sin(u * 22 - smokeClock * 20)) * sprayK;   // thin at the nozzle, spreading as it falls, with a flowing ripple
+            pos.setXYZ(i * 2, p.x - sd.x * w, p.y - sd.y * w, p.z - sd.z * w);
+            pos.setXYZ(i * 2 + 1, p.x + sd.x * w, p.y + sd.y * w, p.z + sd.z * w);
+          }
+          pos.needsUpdate = true;
+        }
       }
       TR.splash.forEach((m, i) => { m.visible = sprayK > 0.01; if (!m.visible) return; m.position.set(tg[0] + (i - 1) * 0.7, tg[1] - 0.3 + i * 0.35, tg[2] + 0.5); m.scale.setScalar((1.5 + 0.5 * Math.sin(smokeClock * 9 + i * 2.1)) * sprayK); m.quaternion.copy(H.camera.quaternion); });
-      sf.node.scale.setScalar(1 - 0.55 * sstep(TRK.TS + 1.5, TRK.TS + 9, smokeClock));   // the soaked fire dies down to ~45%
+      sf.node.scale.setScalar(Math.max(0.02, fireK));
+      trkMark.rotation.x = fireK > 0.05 ? 0 : Math.PI;   // the target's smoke stops while its fire is out
     }
     for (const m of anim.missiles) {
       if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.cur = -1; continue; }
@@ -733,9 +771,12 @@ if (!flags.TEST) {
     const LEAN = 0.45, leanK = sstep(10.0 + D, 11.1 + D, cyc) * (1 - sstep(12.8 + D, 14.0 + D, cyc));   // folds forward just before the breath, holds through it, rises with the head-down
     const raise = sstep(9.7 + D, 10.6 + D, cyc) - sstep(12.9 + D, 13.9 + D, cyc);
     const breath = sstep(11.0 + D, 11.35 + D, cyc) * (1 - sstep(12.5 + D, 12.9 + D, cyc));
-    if (anim.head) anim.head.rotation.y = SWEEP_AMP * breath * Math.sin((cyc - 11.0 - D) * SWEEP_W);   // round 5: small side-to-side sweep while breathing
-    if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
-    if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
+    // R7-01 (GPT): every standing-pose driver below is multiplied by poseK, the monster hinge's own openness (0 folded -> 1 standing), so folding in the
+    // middle of the charge / roar / breath still drops head, jaw, lean, bob, flinch and spines to the flat pose together with the fold; re-opening ramps them back.
+    const poseK = sstep(0.25, 0.97, anim.monsterH ? anim.monsterH.p : openK);
+    if (anim.head) anim.head.rotation.y = poseK * SWEEP_AMP * breath * Math.sin((cyc - 11.0 - D) * SWEEP_W);   // round 5: small side-to-side sweep while breathing
+    if (anim.head) anim.head.rotation.x = poseK * (-0.38 * raise + 0.52 * breath);
+    if (anim.jaw) anim.jaw.rotation.x = poseK * (0.25 + 0.85 * raise);
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
     (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + D + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 15.1 - lt * 2.4 * breath; } });   // ring y is in upper-pivot space: 21.3 - 6.2
     // CHARGE-UP, physical not luminous (MAX, 2026-12-18: no glow wave - the spines themselves grow):
@@ -747,7 +788,7 @@ if (!flags.TEST) {
       const p = Math.min(1, Math.max(0, (cyc - (8.95 + s.ord * (nSp - 1) * 0.5)) / 0.9));   // round 5 (MAX): 0.5 s between spine starts, 0.9 s per spine (three ratchet thirds inside it)
       const seg3 = Math.min(1, (Math.floor(p * 3) + sstep(0.1, 0.9, (p * 3) % 1)) / 3);
       const grown = seg3 * (1 - sstep(13.2 + D + s.ord * 0.35, 14.8 + D + s.ord * 0.35, cyc));
-      s.node.scale.set(1, 0.13 + 0.95 * grown, 1);   // hidden 13% stub -> 108% fully out (MAX: bigger contrast on phones)
+      s.node.scale.set(1, 0.13 + 0.95 * grown * poseK, 1);   // hidden 13% stub -> 108% fully out (MAX: bigger contrast on phones)
     });
     // crouch WITHOUT sinking (GPT R04 + R04-2): the old whole-body -0.5 drop pushed the feet through
     // the ground, and even a ground-origin pitch would dip the toe end of the foot blocks. So the
@@ -758,11 +799,11 @@ if (!flags.TEST) {
     // upper body leans a little further forward and the tail lifts OFF the ground from the butt pivot,
     // counter-swinging while it breathes. Feet never move: the lean is on anim.upper, the tail on its own pivot.
     const stanceK = sstep(8.2, 9.0, cyc) * (1 - sstep(13.0 + D, 14.0 + D, cyc));
-    if (anim.upper) { anim.upper.rotation.x = LEAN * leanK + 0.085 * crouchK + 0.055 * stanceK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
+    if (anim.upper) { anim.upper.rotation.x = poseK * (LEAN * leanK + 0.085 * crouchK + 0.055 * stanceK); anim.upper.position.y = 6.2 + poseK * Math.sin(tt * 0.9) * 0.12; }
     if (anim.tailPivot) { const tailK = sstep(0.3, 0.97, openK); anim.tailPivot.rotation.x = 0.42 * stanceK + 0.12 * breath; anim.tailPivot.rotation.y = 0.06 * Math.sin(tt * 1.7) * breath; for (const ts of anim.tailSegs || []) { ts.node.position.y = ts.y0 * tailK - anim.tailPivot.position.y; ts.node.rotation.x = -ts.pitch * tailK + 0.04 * ts.i * stanceK; } }
     // weight: the monster flinches at each impact and leans into the breath (reviewers: it read as a figurine)
     let flinch = 0; { const d = tt - lastHitT; if (d > 0 && d < 0.4) flinch = (1 - d / 0.4) * Math.sin(d * 42); }
-    monster.rotation.z = 0.016 * flinch;
+    monster.rotation.z = 0.016 * flinch * poseK;
     const fadeK = sstep(0.5, 0.97, openK);
     breathLight.intensity = breath * 3.4 * fadeK;
     chargeLight.intensity = 0;   // retired with the glow wave (MAX: the charge is the spines growing, not light)
