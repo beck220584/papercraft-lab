@@ -404,7 +404,17 @@ const tank = (x, z, yaw, firing = false) => {
     flash.position.set(0, 0.35, -3.6); g.add(flash); anim.flashes.push(flash); }
   place(foldable(g), 1.6, x, z, yaw);   // Claude's hookup on tanks too (MAX, 2026-12-18): hull/turret/barrel squash flat on fold
 };
-tank(-9, 14.2, 0.15); tank(3, 15.2, -0.1, true); tank(11.5, 13.6, 0.3); tank(-17, 1, -1.37); tank(16.2, -1.5, 1.48, true);
+// round 10 (MAX): the front row is scattered left / middle / right and stands on the avenue's edges (the muzzle end pokes into a lane); the cars detour round them (driver below).
+// near-edge tanks at z 17.3-17.4 (rear on the kerb), the far-edge one at z 9.6 (rear toward the lane); footprint local x +-1.25, z -2.55 (muzzle) .. +1.3
+const TANKS = [[-23, 17.3, 0.15], [-3, 9.6, -0.15], [14.5, 17.4, -0.1, true]];
+const OBS = [];   // footprint boxes of the lane-intruding tanks, for the car detours
+for (const [tx, tz, ty, fire] of TANKS) {
+  tank(tx, tz, ty, !!fire);
+  const c = Math.cos(ty), sn = Math.sin(ty); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+  for (const [lx, lz] of [[-1.25, -2.55], [1.25, -2.55], [1.25, 1.3], [-1.25, 1.3]]) { const wx = tx + lx * c + lz * sn, wz = tz - lx * sn + lz * c; x0 = Math.min(x0, wx); x1 = Math.max(x1, wx); z0 = Math.min(z0, wz); z1 = Math.max(z1, wz); }
+  OBS.push({ x0, x1, z0, z1 });
+}
+tank(-17, 1, -1.37); tank(16.2, -1.5, 1.48, true);
 const sfx = (text, w, x, z, yaw, s = 1) => {
   const burst = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, r = i % 2 ? 0.85 : 1; burst.push([Math.cos(a) * w * r, Math.sin(a) * w * 0.52 * r + w * 0.52]); }
   popup(burst, (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.5}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.08; g.strokeStyle = '#221d16'; g.strokeText(text, 0, 0); g.fillStyle = '#2e2a24'; g.fillText(text, 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.2, blurPx: 4 }); }, { x, z, yaw, scale: s });
@@ -430,14 +440,14 @@ for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16,
     // (and whose follow() with no hinge left a standing sliver). Now each car sits on its own hinge like the parked ones: the driver only
     // slides the hinge's group along the lane, and on fold the car lies down flat where it stopped.
     const hg = place(foldable(carGroup(ci, 230 + ci)), 1.4, x0, lane > 0 ? 11.3 : 14.9, lane > 0 ? Math.PI / 2 : -Math.PI / 2);
-    anim.cars.push({ h: hg, v: speed * lane, x0 });
+    anim.cars.push({ h: hg, v: speed * lane, x0, laneZ: lane > 0 ? 11.3 : 14.9 });
   };
   mkCar(0, 1, 4.2, -30); mkCar(1, 1, 3.4, 8); mkCar(3, 1, 5.0, -44); mkCar(2, -1, 3.8, 20); mkCar(4, -1, 4.6, -12);
 }
 // ---------- fire engine (round 7, MAX): after the fire and its smoke are up, an engine drives in and sprays a big arc of water at a wall fire ----------
 const _hS = new THREE.Vector3(), _hT = new THREE.Vector3(), _hD = new THREE.Vector3(), _hX = new THREE.Vector3(1, 0, 0);
 const _camD = new THREE.Vector3(), _camP = new THREE.Vector3(), _camS = new THREE.Vector3(), _camM = new THREE.Matrix4();
-const _rP = Array.from({ length: 27 }, () => new THREE.Vector3()), _rT = new THREE.Vector3(), _rS = new THREE.Vector3(), _rS2 = new THREE.Vector3(), _rC = new THREE.Vector3();
+const _rP = Array.from({ length: 27 }, () => new THREE.Vector3()), _rT = new THREE.Vector3(), _rS = new THREE.Vector3(), _rS2 = new THREE.Vector3(), _rC = new THREE.Vector3(), _rN = new THREE.Vector3();
 const TRK = { X: 14.6, Z0: -22.6, ZP: -8, T0: 3.0, TD: 4.4, TS: 12.0, ND: 76 };   // round 7 fix (MAX): the engine comes out of the gap between the two towers behind the target (the side street's far end, x 12-16 between (8,-25) and (20,-23)), drives SOUTH down the side street and parks at z -8 - it never touches the avenue; T* are seconds on the entrance clock smokeClock (0 = the moment the fires catch)
 {
   const rp = (col, win) => (P) => { P.fill(col); P.draw(() => { const { box, g } = P; g.fillStyle = '#efe6d0'; g.fillRect(box.x0, box.y0 + box.h * 0.44, box.w, box.h * 0.09); if (win) { g.fillStyle = P2.rgba('#2c3840', 0.9); g.fillRect(box.x0 + box.w * 0.14, box.y0 + box.h * 0.55, box.w * 0.72, box.h * 0.28); } }); P.innerShade('#2a0a08', { alpha: 0.35, blurPx: 3 }); };
@@ -451,17 +461,31 @@ const TRK = { X: 14.6, Z0: -22.6, ZP: -8, T0: 3.0, TD: 4.4, TS: 12.0, ND: 76 }; 
   // a crossed ribbon reads as a paper stream from every angle (same trick as the crossed explosion cards)
   const waterPaint = (P) => { P.fill('#a9dcff'); P.innerShade('#4b8fc4', { alpha: 0.5, blurPx: 3 }); };
   const SEG = 26;
+  // round 10 (MAX: the stream did not read as paper): the ribbons now use the same dead-matte paper material as every card, with a soft desaturated blue-grey print
+  // (long fibre streaks along the flow + mottle + speckle) and the shared paper normal map; the grain scrolls along the band in the driver so the flow still reads
+  const waterTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#a9c4d6'; g.fillRect(0, 0, 256, 256);
+    const wr = P2.rng(3301); const R = () => wr();
+    for (let k = 0; k < 14; k++) { g.fillStyle = `rgba(${R() < 0.5 ? '120,160,186' : '214,230,240'},0.16)`; g.beginPath(); g.ellipse(R() * 256, R() * 256, 30 + R() * 50, 14 + R() * 26, R() * 3, 0, 7); g.fill(); }
+    for (let k = 0; k < 300; k++) { const x = R() * 256, y = R() * 256, l = 14 + R() * 44; g.strokeStyle = R() < 0.55 ? 'rgba(112,152,180,0.30)' : 'rgba(232,242,248,0.40)'; g.lineWidth = 0.8 + R() * 1.4; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + (R() - 0.5) * 6, y + l / 2, x + (R() - 0.5) * 8, y + l); g.stroke(); }
+    for (let k = 0; k < 900; k++) { g.fillStyle = R() < 0.5 ? 'rgba(90,128,156,0.28)' : 'rgba(250,252,255,0.32)'; g.fillRect(R() * 256, R() * 256, 1 + R() * 1.6, 1 + R() * 1.6); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; })();
+  const waterNormal = H.paper.normalMap.clone(); waterNormal.wrapS = waterNormal.wrapT = THREE.RepeatWrapping; waterNormal.repeat.set(1.5, 6); waterNormal.needsUpdate = true;
+  const waterMat = P3.paperMaterial({ color: '#ffffff', map: waterTex, normalMap: waterNormal, normalScale: 0.8, side: THREE.DoubleSide, emissive: '#3c5c74', emissiveIntensity: 0.32 });
+  waterMat.transparent = true; waterMat.opacity = 0.94;
   const mkRibbon = () => {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((SEG + 1) * 2 * 3), 3));
     const idx = []; for (let i = 0; i < SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     geo.setIndex(idx);
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#8fc7ec', toneMapped: true, side: THREE.DoubleSide, transparent: true, opacity: 0.94 }));
+    const uv = new Float32Array((SEG + 1) * 2 * 2); for (let i = 0; i <= SEG; i++) { uv[i * 4] = 0; uv[i * 4 + 1] = i / SEG * 5; uv[i * 4 + 2] = 1; uv[i * 4 + 3] = i / SEG * 5; }   // u across the band, v along it (5 tiles of grain)
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array((SEG + 1) * 2 * 3), 3));   // the paper material is lit: the driver writes the band's face normal each frame
+    const m = new THREE.Mesh(geo, waterMat);
     m.frustumCulled = false; m.visible = false; H.scene.add(m); return m;
   };
   const ribbons = [mkRibbon(), mkRibbon()];
   const splash = []; for (let i = 0; i < 3; i++) { const m = P3.makeCard(P2.shape.mound(P2.rng(320 + i), { w: 2.4, h: 1.3, lobes: 6, depth: 0.25 }), { ...cardOpts(), seed: 320 + i, paint: waterPaint, glowColor: '#8fd0ff', glow: 0.5 }); m.traverse((o) => { o.castShadow = false; }); m.visible = false; H.scene.add(m); splash.push(m); }
-  anim.truck = { h: hg, latched: false, ribbons, splash, SEG };
+  anim.truck = { h: hg, latched: false, ribbons, splash, SEG, waterTex, waterNormal };
 }
 // tiny fleeing people on the avenue and sidewalks: body card with the head painted on
 const personCard = [P2.roughen([[-0.17, 0], [0.17, 0], [0.12, 0.38], [0.09, 0.5], [-0.09, 0.5], [-0.12, 0.38]], rnd), (P) => { P.fill('#33302c'); P.draw(() => { const { box, g } = P; g.fillStyle = '#33302c'; g.beginPath(); g.arc((box.x0 + box.x1) / 2, box.y1 - box.h * 0.06, box.w * 0.17, 0, 7); g.fill(); }); }];
@@ -473,6 +497,29 @@ for (let k = 0; k < 16; k++) {
   if (((x - 4.5) / 8.5) ** 2 + ((z - 5.5) / 5.5) ** 2 < 1) continue;   // nobody stands in the scorched clearing
   popup(...personCard, { x, z, yaw: between(-0.7, 0.7) + (z > 12 ? 0 : Math.PI), scale: between(0.85, 1.1) });
 }
+
+// ---------- round 10 (MAX): twenty panicking runners + an occasional jumper: ONE instanced flat card (a single board, no joints or holes) in a bright amber ----------
+// colour #ffb02e: warm, saturated and bright against the dark-blue night and grey asphalt (the existing standing people are dark #33302c). Height 1.47 at scale 1
+// (cars are 1.37 tall). Own seeded rng so the shared scene rng (and every layout after it) is untouched.
+const RUN_B = { x0: -33, x1: 33, z0: 8.6, z1: 17.6 };   // the runners' whole world: the avenue and its two kerbs, well inside the printed ground (+-48) and clear of the ruins (z >= 18)
+anim.runners = null;
+{
+  const shp = (pts) => new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  const headPts = []; for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; headPts.push([Math.cos(a) * 0.17, 1.30 + Math.sin(a) * 0.17]); }
+  const bodyPts = [[-0.10, 0.72], [-0.34, 0], [-0.20, 0], [-0.02, 0.48], [0.16, 0], [0.30, 0], [0.10, 0.72], [0.13, 1.02], [0.44, 1.34], [0.36, 1.42], [0.08, 1.16], [-0.08, 1.16], [-0.36, 1.42], [-0.44, 1.34], [-0.13, 1.02]];   // arms thrown up, legs apart: one outline
+  const N = 20, im = new THREE.InstancedMesh(new THREE.ShapeGeometry([shp(bodyPts), shp(headPts)]), new THREE.MeshBasicMaterial({ color: '#ffb02e', side: THREE.DoubleSide }), N + 1);
+  im.frustumCulled = false; im.visible = false; im.castShadow = false; im.receiveShadow = false; H.scene.add(im);
+  const rr = P2.rng(4201), ru = (a, b) => a + rr() * (b - a), walkers = [];
+  for (let i = 0; i < N; i++) {
+    const a1 = ru(8, 14), a2 = ru(2, 5), cx = ru(-(RUN_B.x1 - a1 - a2), RUN_B.x1 - a1 - a2), v = ru(2.8, 4.6), b1 = ru(1.5, 3.3), b2 = ru(0.4, 1.2);   // |x - cx| <= a1 + a2 and |z - 13.1| <= b1 + b2 <= 4.5 by construction: they can never leave the box
+    walkers.push({ cx, a1, a2, w1: v / a1, w2: ru(0.7, 1.3), p1: ru(0, 6.3), p2: ru(0, 6.3), b1, b2, v1: ru(0.35, 0.7), v2: ru(0.8, 1.4), q1: ru(0, 6.3), q2: ru(0, 6.3), ph: ru(0, 6.3), s: ru(0.88, 1.0) });
+  }
+  anim.runners = { im, walkers, N };
+}
+const _rm = new THREE.Matrix4(), _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _rv = new THREE.Vector3(), _rsc = new THREE.Vector3(), _rY = new THREE.Vector3(0, 1, 0), _rZ = new THREE.Vector3(0, 0, 1);
+// the jumper: every ~7 s one of three tall towers (front faces: burning tower (-24,-18), right tower (36,-4), left tower (-36,-6)) drops a figure from a window
+const JUMP_B = [{ x: -24, z: -18, h: 15, yaw: 0.2 }, { x: 36, z: -4, h: 14.56, yaw: 0 }, { x: -36, z: -6, h: 13.44, yaw: 0 }];
+const jhash = (k, m) => { const v = Math.sin(k * 127.1 + m * 311.7) * 43758.5453; return v - Math.floor(v); };
 
 // ---------- projectiles: missiles and tank shells that fly at the monster and explode ----------
 // First-surface rule (MAX, 2026-12-18): every face of the monster is a receptor. A shot stops at the
@@ -529,7 +576,7 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
     const boom = makeExplosion(0.6, seed + 40);
     anim.missiles.push({ g, start, aim, to: start.clone(), shots, boom, jet: null, cur: -1, tip: 1.0625 });   // 'to' is raycast at launch in the driver, like the missiles; tip: nose at local +1.25, scale 0.85
   };
-  mkShell([3.4, 1.4, 11.6], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601);
+  mkShell([14.9, 1.4, 13.8], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601);
   mkShell([12.6, 1.4, -1.8], [3.5, 10, -6.6], [{ t0: 6.9, fly: 0.55, boom: 0.35 }, { t0: 8.2, fly: 0.55, boom: 0.35 }], 641);
 }
 
@@ -619,9 +666,10 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
 //  beam and chunky rubble. Still single flat cards - the whole foreground folds perfectly flat.)
 {
   const ruinPaint = (col) => (P) => {
-    P.fill(col); P.marks('speckle', { color: 'rgba(6,8,10,0.5)', alpha: 0.4, size: 0.07 });
-    P.draw(() => { const { box, g } = P; g.strokeStyle = 'rgba(150,170,200,0.28)'; g.lineWidth = 2; for (let k = 1; k < 9; k++) { const y = box.y1 - box.h * k * 0.115; g.beginPath(); g.moveTo(box.x0, y); g.lineTo(box.x1, y); g.stroke(); } });   // floor slabs
-    P.innerShade('#05070a', { alpha: 0.55, blurPx: 7 });
+    P.fill(col); P.marks('speckle', { color: 'rgba(34,30,24,0.5)', alpha: 0.4, size: 0.07 });
+    P.draw(() => { const { box, g } = P; g.strokeStyle = 'rgba(70,64,54,0.32)'; g.lineWidth = 2; for (let k = 1; k < 9; k++) { const y = box.y1 - box.h * k * 0.115; g.beginPath(); g.moveTo(box.x0, y); g.lineTo(box.x1, y); g.stroke(); }   // floor slabs
+      const gr = g.createLinearGradient(0, box.y1, 0, box.y1 - box.h * 0.45); gr.addColorStop(0, 'rgba(22,19,15,0.55)'); gr.addColorStop(1, 'rgba(22,19,15,0)'); g.fillStyle = gr; g.fillRect(box.x0, box.y1 - box.h * 0.45, box.w, box.h * 0.45); });   // round 10: soot creeping up from the foot of each piece
+    P.innerShade('#1a1712', { alpha: 0.5, blurPx: 7 });   // dark broken edges
   };
   const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
   const ruinBuilding = (w, h, seed) => {
@@ -649,11 +697,16 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
   // round 7 (MAX): the ruins hug the avenue's near edge (world z ~ 15-21, not at the frame bottom), scattered unevenly (uneven x, depth, yaw, size - no
   // tidy rows), in deep blues; left and right sides only, the middle stays open (round 6 rule).
   const RZ = 20.4;   // round 8 (MAX): NOT on the road - the avenue asphalt is z 9..17 with its sidewalk at 17..17.8, so the ruins now sit on the near verge past the sidewalk (z ~17.9..23)
+  // round 10 (MAX): collapsed-concrete colours (warm grey / pale grey, dark grey broken edges via the paint, charred beams and chunks), and two more pieces each side
+  // (an outer building + a low panel and chunk nearer the middle) so the foreground is not just two heaps; |sx| < 0.6 stays clear, every card stays on the verge (z >= 18)
+  const CON = '#9d9588', CON2 = '#8a8478', PALE = '#b8b1a3', DARK = '#615c53', CHAR = '#3a3631';
   for (const [sx, dz, kind, w, h, seed, yaw, col] of [
-    [-1.18, 0.6, 'bld', 17, 17, 541, 0.34, '#2a4170'], [-0.80, 0.4, 'bld', 12, 9, 511, -0.22, '#223562'],
-    [-1.00, 2.4, 'panel', 8.5, 6.5, 561, 0.62, '#1a2a52'], [-0.82, 1.6, 'beam', 9, 0, 581, 0.05, '#1a2a52'], [-0.86, 3.5, 'chunk', 4.6, 2.4, 601, 0.3, '#131f40'],
-    [1.12, 0.2, 'bld', 15, 16, 551, -0.3, '#2a4170'], [0.80, -0.5, 'bld', 11, 8, 531, 0.2, '#223562'],
-    [0.95, 1.3, 'panel', 9, 7, 571, -0.55, '#1a2a52'], [1.06, 3.0, 'beam', 10, 0, 591, -0.35, '#1a2a52'], [0.86, 2.7, 'chunk', 5, 2.6, 611, 0.15, '#131f40']]) {
+    [-1.18, 0.6, 'bld', 17, 17, 541, 0.34, CON], [-0.80, 0.4, 'bld', 12, 9, 511, -0.22, CON2],
+    [-1.00, 2.4, 'panel', 8.5, 6.5, 561, 0.62, PALE], [-0.82, 1.6, 'beam', 9, 0, 581, 0.05, DARK], [-0.86, 3.5, 'chunk', 4.6, 2.4, 601, 0.3, CHAR],
+    [-1.40, 1.2, 'bld', 12, 11, 521, 0.3, CON2], [-0.64, 1.0, 'panel', 5.2, 4.0, 631, 0.3, PALE], [-0.62, 2.6, 'chunk', 3.6, 1.9, 621, -0.2, '#7a746a'],
+    [1.12, 0.2, 'bld', 15, 16, 551, -0.3, CON], [0.80, -0.5, 'bld', 11, 8, 531, 0.2, CON2],
+    [0.95, 1.3, 'panel', 9, 7, 571, -0.55, PALE], [1.06, 3.0, 'beam', 10, 0, 591, -0.35, DARK], [0.86, 2.7, 'chunk', 5, 2.6, 611, 0.15, CHAR],
+    [1.38, 1.0, 'bld', 11, 10, 527, -0.28, CON2], [0.64, 1.2, 'panel', 5.2, 4.0, 651, -0.3, PALE], [0.62, 2.8, 'chunk', 3.6, 1.9, 641, 0.2, '#7a746a']]) {
     const g = kind === 'bld' ? ruinBuilding(w, h, seed) : kind === 'panel' ? panel(w, h, seed) : kind === 'beam' ? beam(w, seed) : chunk(w, h, seed);
     const hh = Math.max(...g.pts.map((q) => q[1]));
     const p = H.groundAt(sx, -1); if (!p) continue;
@@ -665,10 +718,11 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
 // ---------- paper clouds in three parallax layers (round 7): far = slowest, near = fastest, all drifting the same way ----------
 // layer: 0 far (behind the towers), 1 mid, 2 near (high above the camera side, big, dark, only brushing the top corners); [x, y, z, width, seed, layer]
 anim.clouds = [];
-const CLOUD_L = [{ v: 0.2, wrap: 58, col: '#4a5a96', sh: '#26305e' }, { v: 0.55, wrap: 46, col: '#3b4a84', sh: '#1d2650' }, { v: 1.2, wrap: 32, col: '#2d3a6c', sh: '#171e42' }];
+const CLOUD_L = [{ v: 0.2, wrap: 58, col: '#eef1f7', sh: '#b9c2d6' }, { v: 0.55, wrap: 46, col: '#f4f6fa', sh: '#c3cbdc' }, { v: 1.2, wrap: 32, col: '#fbfcfe', sh: '#cfd6e4' }];   // round 10 (MAX): all three layers white
+const NEAR_Y = PORTRAIT ? 44 : 42;   // round 10 (MAX): near layer lowered from 46/58 to just above the monster's spine tips (about 25.3); tuned on screen
 for (const [cx, cy, cz, cw, seed, ly] of [[-27, 6.5, -39, 15, 701, 0], [8, 8.5, -40, 18, 711, 0], [34, 6, -38, 12, 721, 0],
   [-18, PORTRAIT ? 27 : 23, -12, 13, 731, 1], [24, PORTRAIT ? 28.5 : 24.5, -10, 10, 741, 1],
-  [-12, PORTRAIT ? 58 : 46, 24, 12, 751, 2], [30, PORTRAIT ? 54 : 44.5, 22, 9, 761, 2]]) {
+  [-12, NEAR_Y, 24, 12, 751, 2], [30, NEAR_Y - 0.8, 22, 9, 761, 2]]) {
   const L = CLOUD_L[ly];
   const c = P3.makeCard(P2.shape.mound(P2.rng(seed), { w: cw, h: cw * 0.38, lobes: 7, depth: 0.28 }), { ...cardOpts(), seed, pxPerUnit: 18, paint: (P) => { P.fill(L.col); P.innerShade(L.sh, { alpha: 0.5, blurPx: 6 }); } });
   c.traverse((o) => { o.castShadow = false; o.receiveShadow = false; }); c.position.set(cx, cy, cz); c.visible = false; c.userData.base = [cx, ly]; H.scene.add(c); anim.clouds.push(c);
@@ -734,7 +788,22 @@ if (!flags.TEST) {
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     if (live && stageSmoke) life.update(dt, H.target);
     (anim.clouds || []).forEach((c) => { const L = CLOUD_L[c.userData.base[1]]; c.visible = fx; c.position.x = (((c.userData.base[0] + L.v * tt + L.wrap) % (2 * L.wrap)) + 2 * L.wrap) % (2 * L.wrap) - L.wrap; });
-    for (const c of anim.cars) { const raw = c.x0 + c.v * tt; c.h.group.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
+    for (const c of anim.cars) {
+      const raw = c.x0 + c.v * tt, cx = ((raw + 50) % 100 + 100) % 100 - 50, dir = Math.sign(c.v);
+      // round 10 (MAX): lane detours. Each tank footprint that reaches into this car's lane band pushes the car sideways (to the nearest side that stays on the asphalt)
+      // by a smooth ramp: starts 7 u before the car would touch it, full shift 1 u before, back to the lane within 6 u after (the car yaws with its path)
+      const offAt = (x) => { let off = 0; const xa = dir * x;
+        for (const o of OBS) {
+          const lo = o.z0 - 1.05, hi = o.z1 + 1.05; if (c.laneZ < lo || c.laneZ > hi) continue;
+          const cands = [lo, hi].filter((z) => z >= 10.2 && z <= 15.8); if (!cands.length) continue;
+          const tz = cands.reduce((a, b) => (Math.abs(a - c.laneZ) <= Math.abs(b - c.laneZ) ? a : b));
+          const a0 = dir > 0 ? o.x0 - 1.9 : -(o.x1 + 1.9), a1 = dir > 0 ? o.x1 + 1.9 : -(o.x0 - 1.9);
+          const w = sstep(a0 - 7, a0 - 1, xa) * (1 - sstep(a1 + 0.5, a1 + 6, xa)), sh = (tz - c.laneZ) * w;
+          if (Math.abs(sh) > Math.abs(off)) off = sh;
+        } return off; };
+      const o1 = offAt(cx), o0 = offAt(cx - dir * 0.6), slope = (o1 - o0) / (0.6 * dir);
+      c.h.group.position.x = cx; c.h.group.position.z = c.laneZ + o1; c.h.group.rotation.y = Math.atan2(dir, dir * slope);
+    }
     if (anim.truck) {   // fire engine: enters AFTER fire and smoke, parks, then sprays; stays (spraying) until the world folds
       const TR = anim.truck, g = TR.h.group, sf = anim.sideFires[0];
       if (openK > 0.5 && smokeClock < TRK.T0) { TR.latched = false; TR.sc = 0; }
@@ -750,6 +819,7 @@ if (!flags.TEST) {
       if (fx && TR.latched && cycT > 0 && cycT < 0.8) sprayK = Math.min(sprayK, sstep(0, 0.8, cycT));   // first-ever ramp-in only
       const nz = [TRK.X, 2.7, TRK.ZP - 1.6], tg = [sf.at[0], sf.at[1] - 0.6, sf.at[2] + 0.5], peak = 6.5;   // nozzle (ladder tip) -> flames, with a big arch between
       for (const rb of TR.ribbons) rb.visible = sprayK > 0.01;
+      TR.waterTex.offset.y = -smokeClock * 0.9; TR.waterNormal.offset.y = -smokeClock * 0.9;   // the paper grain flows along the stream
       if (sprayK > 0.01) {
         _rC.set(0, 0, 1).applyQuaternion(H.camera.quaternion);   // camera forward
         for (let i = 0; i <= TR.SEG; i++) {
@@ -757,7 +827,7 @@ if (!flags.TEST) {
           _rP[i].set(nz[0] + (tg[0] - nz[0]) * u + wob, nz[1] + (tg[1] - nz[1]) * u + peak * 4 * u * (1 - u), nz[2] + (tg[2] - nz[2]) * u + wob);
         }
         for (let r = 0; r < 2; r++) {
-          const pos = TR.ribbons[r].geometry.attributes.position;
+          const pos = TR.ribbons[r].geometry.attributes.position, nor = TR.ribbons[r].geometry.attributes.normal;
           for (let i = 0; i <= TR.SEG; i++) {
             const u = i / TR.SEG, p = _rP[i];
             _rT.subVectors(_rP[Math.min(TR.SEG, i + 1)], _rP[Math.max(0, i - 1)]).normalize();
@@ -766,8 +836,9 @@ if (!flags.TEST) {
             const sd = r === 0 ? _rS : _rS2, w = (0.30 + 1.05 * Math.pow(u, 1.2)) * (0.9 + 0.13 * Math.sin(u * 22 - smokeClock * 20)) * sprayK;   // thin at the nozzle, spreading as it falls, with a flowing ripple
             pos.setXYZ(i * 2, p.x - sd.x * w, p.y - sd.y * w, p.z - sd.z * w);
             pos.setXYZ(i * 2 + 1, p.x + sd.x * w, p.y + sd.y * w, p.z + sd.z * w);
+            _rN.crossVectors(_rT, sd).normalize(); nor.setXYZ(i * 2, _rN.x, _rN.y, _rN.z); nor.setXYZ(i * 2 + 1, _rN.x, _rN.y, _rN.z);
           }
-          pos.needsUpdate = true;
+          pos.needsUpdate = true; nor.needsUpdate = true;
         }
       }
       TR.splash.forEach((m, i) => { m.visible = sprayK > 0.01; if (!m.visible) return; m.position.set(tg[0] + (i - 1) * 0.7, tg[1] - 0.3 + i * 0.35, tg[2] + 0.5); m.scale.setScalar((1.5 + 0.5 * Math.sin(smokeClock * 9 + i * 2.1)) * sprayK); m.quaternion.copy(H.camera.quaternion); });
@@ -819,6 +890,29 @@ if (!flags.TEST) {
         sl.g.position.copy(_hS); sl.g.quaternion.setFromUnitVectors(_hX, _hD); sl.g.scale.set(dist / sl.L, 1, 1);
       }
     });
+    // round 10: the runners (20, always inside RUN_B) and the jumper (instance 20). Time = smokeClock, so a fold restarts them; hidden when the world is folded.
+    if (anim.runners) {
+      const R = anim.runners, on = fx && smokeClock > 1.0; R.im.visible = on;
+      if (on) {
+        const grow = sstep(1.0, 1.7, smokeClock), t = smokeClock, cam = H.camera.position;
+        const put = (i, x, y, z, roll, sc) => { _rq.setFromAxisAngle(_rY, Math.atan2(cam.x - x, cam.z - z)); _rq2.setFromAxisAngle(_rZ, roll); _rq.multiply(_rq2); _rv.set(x, y, z); _rsc.setScalar(Math.max(0.0001, sc)); R.im.setMatrixAt(i, _rm.compose(_rv, _rq, _rsc)); };
+        const px = (w, tt2) => w.cx + w.a1 * Math.sin(w.w1 * tt2 + w.p1) + w.a2 * Math.sin(w.w2 * tt2 + w.p2);
+        R.walkers.forEach((w, i) => {
+          const x = px(w, t), vx = (x - px(w, t - 0.1)) / 0.1, z = 13.1 + w.b1 * Math.sin(w.v1 * t + w.q1) + w.b2 * Math.sin(w.v2 * t + w.q2);
+          put(i, x, Math.abs(Math.sin(t * 7 + w.ph)) * 0.10, z, 0.30 * Math.sin(t * 9 + w.ph) + 0.18 * Math.max(-1, Math.min(1, vx / 4)), w.s * grow);   // the left-right wobble of a panicked run + a forward lean + hops
+        });
+        // jumper: the k-th fall starts at 4.2 + 7k (+-0.3 s), from a random one of the three towers, a random spot on its front face at a random window height
+        const jt = t - 4.2, k = Math.floor(jt / 7), lt = jt - 7 * k - 0.3 * (jhash(k, 1) - 0.5) * 2 - 0.3;
+        let shown = false;
+        if (jt >= 0 && lt >= 0) {
+          const b = JUMP_B[Math.floor(jhash(k, 2) * 3) % 3], y0 = b.h * (0.4 + 0.45 * jhash(k, 3)), ox = (jhash(k, 4) - 0.5) * 6.4, G = 13, T = Math.sqrt(2 * y0 / G);
+          if (lt < T) { const oz = 4.1 + 0.2 + 0.5 * lt, c = Math.cos(b.yaw), sn = Math.sin(b.yaw);
+            put(R.N, b.x + ox * c + oz * sn, y0 - 0.5 * G * lt * lt, b.z - ox * sn + oz * c, lt * 3.2, 0.92); shown = true; }
+        }
+        if (!shown) put(R.N, 0, -50, 0, 0, 0.0001);
+        R.im.instanceMatrix.needsUpdate = true;
+      }
+    }
     for (const s of anim.searchlights || []) { s.g.visible = stageSearch; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
     anim.flashes.forEach((f, i) => { f.visible = live && cyc > 5 && cyc < 9 && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
     anim.flames.forEach((f, i) => { f.scale.set((0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3)) * flameK, (0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7)) * flameK, 1); });
