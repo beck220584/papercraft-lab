@@ -207,8 +207,11 @@ const monster = new THREE.Group();
   const slotPaint = (P) => { P.fill('#12161d'); P.innerShade('#05070a', { alpha: 0.7, blurPx: 3 }); };
   const slot = (w, x, y, z, yaw) => { const pts = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push([Math.cos(a) * w / 2, Math.sin(a) * w * 0.13]); } const m = P3.makeCard(pts, { ...cardOpts(), seed: 67 + Math.round(x * 7 + y * 3 - z * 5), paint: slotPaint }); m.rotation.order = 'YXZ'; m.rotation.y = yaw; m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); monster.add(m); return m; };
   const spine = (w, h, x, y, z, tilt = 0) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 71 + Math.round(x * 10 + y), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 }); m.position.set(x, y, z); m.rotation.y = Math.PI / 2; m.rotation.z = tilt; monster.add(m); anim.spines.push({ node: m, key: (19 - y) + (-z - 3.3) * 0.55 }); slot(w * 1.05, x, y + 0.05, z, Math.PI / 2); };
-  spine(2.8, 5.4, 0, 17.5, -3.8, -0.15); spine(2.5, 4.6, 0, 14.0, -3.85, -0.1); spine(2.2, 3.9, 0, 10.6, -3.75, -0.05);
-  spine(1.9, 3.1, 0, 7.6, -3.3, 0); spine(1.6, 2.5, 0, 5.2, -3.5, 0.05);
+  // round 6 (MAX): the centre-line spines now stab out toward the BACK (BACK_LEAN rad from vertical, in the card plane, so the
+  // growth scale - along the card's own height axis - follows). The two lowest moved up so they clear the raised tail root.
+  const BACK_LEAN = -0.75;
+  spine(2.6, 4.8, 0, 17.6, -3.8, BACK_LEAN); spine(2.4, 4.2, 0, 15.2, -3.85, BACK_LEAN); spine(2.1, 3.6, 0, 13.0, -3.8, BACK_LEAN);
+  spine(1.9, 3.0, 0, 11.2, -3.6, BACK_LEAN); spine(1.6, 2.4, 0, 10.0, -3.4, BACK_LEAN);
   // side rows angled outward, so the blue fan reads from the front too
   const spineSide = (w, h, sx, y, z) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 75 + Math.round(y * 3 + sx), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 }); m.position.set(sx, y, z); m.rotation.y = Math.PI / 2 - Math.sign(sx) * 0.85; monster.add(m); anim.spines.push({ node: m, key: (19 - y) + (-z - 3.3) * 0.55 }); slot(w * 1.05, sx, y + 0.05, z, Math.PI / 2 - Math.sign(sx) * 0.85); };
   spineSide(2.4, 5.2, 3.4, 17.6, -3.6); spineSide(2.4, 5.2, -3.4, 17.6, -3.6);
@@ -216,26 +219,30 @@ const monster = new THREE.Group();
   spineSide(1.8, 3.6, 3.5, 11.2, -3.6); spineSide(1.8, 3.6, -3.5, 11.2, -3.6);
   // tail: shrinking segments curving away to the left-back, spines on top
   const tailSegs = [[0, -5.5, 0, 3.4, 4.6], [-2.6, -9.3, 0.5, 2.9, 4.0], [-6.2, -12.2, 0.9, 2.4, 3.4], [-10.6, -13.8, 1.25, 1.9, 2.8], [-15.2, -14.4, 1.5, 1.4, 2.2]];
+  // round 6 (MAX): the tail grows from the upper rear of the hips and arcs back and DOWN. Each segment is a group (box + its spine + its slit)
+  // pitched along the arc; its open-pose height/pitch fade to the old flat-on-the-ground pose as the world folds (tailK), so a folded
+  // tail lies flat on the ground exactly as before.
   const tailNodes = [], tailSegRecs = [];
-  for (const [tx, tz, tyaw, th, ts] of tailSegs) {
-    const seg = block(ts, ts + 0.7, th, { wall: skin, roof: skin }, 81 + Math.round(-tz)); seg.position.set(tx, 0, tz); seg.rotation.y = tyaw; monster.add(seg); groundKids.add(seg);   // the tail rests on the ground too
-    tailNodes.push(seg); tailSegRecs.push({ node: seg, i: tailSegRecs.length, baseRx: 0 });
+  const tailY = [6.0, 4.3, 2.7, 1.2, 0];   // open-pose base height of each segment
+  tailSegs.forEach(([tx, tz, tyaw, th, ts], i) => {
+    const pitch = i < tailSegs.length - 1 ? Math.atan2(tailY[i] - tailY[i + 1], Math.hypot(tailSegs[i + 1][0] - tx, tailSegs[i + 1][1] - tz)) : 0;
+    const tg = new THREE.Group(); tg.rotation.order = 'YXZ'; tg.position.set(tx, tailY[i], tz); tg.rotation.y = tyaw; tg.rotation.x = -pitch;
+    const seg = block(ts, ts + 0.7, th, { wall: skin, roof: skin }, 81 + Math.round(-tz)); tg.add(seg);
     const sm = P3.makeCard([[-ts * 0.26, 0], [ts * 0.26, 0], [0, th * 0.52]], { ...cardOpts(), seed: 91 + Math.round(-tz), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 });
-    sm.position.set(tx, th - 0.1, tz); sm.rotation.y = Math.PI / 2 + tyaw; monster.add(sm); groundKids.add(sm); anim.spines.push({ node: sm, key: (19 - (th - 0.1)) + (-tz - 3.3) * 0.55 });
-    tailNodes.push(sm); tailNodes.push(slot(ts * 0.6, tx, th + 0.04, tz, Math.PI / 2 + tyaw));
-  }
-  // tail pivot at the BUTT (MAX, 2026-12-18: the tail joins the body at the hips, so it must lift from
-  // there): segments, their spines and their slots are re-parented under one pivot at the hips' rear;
-  // the stance driver rotates it to lift the tail off the ground while the feet stay planted.
+    sm.position.set(0, th - 0.1, 0); sm.rotation.y = Math.PI / 2; tg.add(sm); anim.spines.push({ node: sm, key: (19 - (th - 0.1)) + (-tz - 3.3) * 0.55 });
+    const sl = slot(ts * 0.6, 0, th + 0.04, 0, Math.PI / 2); tg.add(sl);
+    monster.add(tg); groundKids.add(tg); tailNodes.push(tg); tailSegRecs.push({ node: tg, i, y0: tailY[i], pitch });
+  });
+  // tail pivot at the root joint (upper rear of the hips): the stance/breath driver lifts the whole tail from here
   monster.updateMatrixWorld(true);
-  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 3.4, -3.2); monster.add(tailPivot); groundKids.add(tailPivot);
+  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 7.7, -3.1); monster.add(tailPivot); groundKids.add(tailPivot);
   for (const n of tailNodes) tailPivot.attach(n);
   anim.tailPivot = tailPivot; anim.tailSegs = tailSegRecs;
   // HEAD SPINES (MAX round 5): three more spines on the crown of the head, children of the head so they nod and sweep with it.
   // Same logic as the body: a dark slit card on the head top, the spine retracted in it, growing last (lowest key = after the neck).
   for (const [hz, hw, hh] of [[-1.7, 1.5, 2.7], [-0.4, 1.4, 2.3], [0.9, 1.2, 1.8]]) {
     const hm = P3.makeCard([[-hw / 2, 0], [hw / 2, 0], [hw * 0.08, hh], [-hw * 0.22, hh * 0.72]], { ...cardOpts(), seed: 79 + Math.round(hz * 10), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 });
-    hm.position.set(0, 3.4, hz); hm.rotation.y = Math.PI / 2; hm.rotation.z = 0.12 - hz * 0.04; headNode.add(hm);
+    hm.position.set(0, 3.4, hz); hm.rotation.y = Math.PI / 2; hm.rotation.z = BACK_LEAN; headNode.add(hm);
     const pts = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push([Math.cos(a) * hw * 0.53, Math.sin(a) * hw * 0.14]); }
     const hs = P3.makeCard(pts, { ...cardOpts(), seed: 66 + Math.round(hz * 7), paint: slotPaint }); hs.rotation.order = 'YXZ'; hs.rotation.y = Math.PI / 2; hs.rotation.x = -Math.PI / 2; hs.position.set(0, 3.45, hz); headNode.add(hs);
     anim.spines.push({ node: hm, key: -1 - hz * 0.1 });
@@ -552,18 +559,27 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
   const beam = (L, seed) => { const r = P2.rng(seed), a = 0.5, c = Math.cos(a), sn = Math.sin(a), t = 0.9; const base = [[0, 0], [L, 0.1], [L + 0.5, t * 0.6], [L - 0.2, t * 1.2], [L * 0.4, t * 1.05], [L * 0.32, t * 1.5], [0.4, t], [-0.3, t * 0.4]]; return { pts: base.map(([x, y]) => [x * c - y * sn, x * sn + y * c]), holes: [] }; };
   const chunk = (w, h, seed) => { const r = P2.rng(seed); return { pts: [[-w / 2, 0], [w / 2, 0], [w * 0.48, h * 0.55], [w * 0.2, h * (0.8 + 0.2 * r())], [-w * 0.05, h * 0.62], [-w * 0.28, h], [-w / 2, h * 0.45]], holes: [] }; };
   // [frame-x anchor, depth offset, kind, w, h, seed, yaw, colour]: back layer lightest, rubble nearest the camera
+  // round 6 (MAX): all ruins sit at the left and right edges of the frame - the centre of the foreground stays clear.
+  // Per side: back tall building, a mid building a step nearer, then leaning panel, beam and rubble, back-high -> front-low.
   for (const [sx, dz, kind, w, h, seed, yaw, col] of [
-    [-0.92, -1.2, 'bld', 26, 18, 541, 0.35, '#3a4558'], [0.93, -0.8, 'bld', 25, 17, 551, -0.32, '#3a4558'],
-    [-0.52, 1.4, 'bld', 18, 12, 511, 0.15, '#2b3447'], [0.5, 1.9, 'bld', 17, 11.5, 531, -0.12, '#2b3447'],
-    [-0.68, 3.4, 'panel', 10, 8, 561, 0.55, '#202838'], [0.68, 3.8, 'panel', 9.5, 7.5, 571, -0.5, '#202838'],
-    [-0.36, 3.0, 'beam', 12, 0, 581, 0.2, '#202838'], [0.36, 3.3, 'beam', 11, 0, 591, -0.25, '#202838'],
-    [-0.96, 3.4, 'chunk', 6, 3, 601, 0.1, '#1a212e'], [0.96, 3.6, 'chunk', 5.6, 2.8, 611, -0.2, '#1a212e']]) {
+    [-1.15, -1.2, 'bld', 17, 17, 541, 0.3, '#3a4558'], [1.15, -0.8, 'bld', 16, 16, 551, -0.28, '#3a4558'],
+    [-0.9, 1.2, 'bld', 15, 10.5, 511, 0.12, '#2b3447'], [0.9, 1.6, 'bld', 14, 10, 531, -0.1, '#2b3447'],
+    [-0.8, 3.2, 'panel', 9, 7, 561, 0.5, '#202838'], [0.8, 3.5, 'panel', 8.5, 6.5, 571, -0.45, '#202838'],
+    [-0.97, 3.0, 'beam', 10, 0, 581, 0.15, '#202838'], [0.97, 3.2, 'beam', 9.5, 0, 591, -0.2, '#202838'],
+    [-0.7, 3.8, 'chunk', 5, 2.6, 601, 0.1, '#1a212e'], [0.7, 4.0, 'chunk', 4.8, 2.5, 611, -0.2, '#1a212e']]) {
     const g = kind === 'bld' ? ruinBuilding(w, h, seed) : kind === 'panel' ? panel(w, h, seed) : kind === 'beam' ? beam(w, seed) : chunk(w, h, seed);
     const hh = Math.max(...g.pts.map((q) => q[1]));
     const p = H.groundAt(sx, -1); if (!p) continue;
     const card = P3.makeCard(g.pts, { ...cardOpts(), seed, paint: ruinPaint(col), pxPerUnit: 26, holes: g.holes });
     place(card, hh, p.x, p.z + dz, yaw);
   }
+}
+
+// ---------- three paper clouds in the night sky (round 6): flat silhouette cards, drifting very slowly ----------
+anim.clouds = [];
+for (const [cx, cy, cz, cw, seed] of [[-27, 6.5, -39, 15, 701], [8, 8.5, -40, 18, 711], [34, 6, -38, 12, 721]]) {
+  const c = P3.makeCard(P2.shape.mound(P2.rng(seed), { w: cw, h: cw * 0.38, lobes: 7, depth: 0.28 }), { ...cardOpts(), seed, pxPerUnit: 18, paint: (P) => { P.fill('#4a5a96'); P.innerShade('#26305e', { alpha: 0.5, blurPx: 6 }); } });
+  c.traverse((o) => { o.castShadow = false; o.receiveShadow = false; }); c.position.set(cx, cy, cz); c.visible = false; c.userData.base = [cx, cy, cz, seed % 7]; H.scene.add(c); anim.clouds.push(c);
 }
 
 // ---------- life: smoke from the burning tower, dust at the feet ----------
@@ -608,6 +624,7 @@ if (!flags.TEST) {
     if (smokePuffs) smokePuffs.ramp = smokeK;
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     if (live && stageSmoke) life.update(dt, H.target);
+    (anim.clouds || []).forEach((c) => { c.visible = fx; c.position.x = c.userData.base[0] + Math.sin(tt * 0.035 + c.userData.base[3]) * 4; });
     for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; c.g.userData.follow?.(openK); }
     for (const m of anim.missiles) {
       if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.cur = -1; continue; }
@@ -667,7 +684,7 @@ if (!flags.TEST) {
     // counter-swinging while it breathes. Feet never move: the lean is on anim.upper, the tail on its own pivot.
     const stanceK = sstep(8.2, 9.0, cyc) * (1 - sstep(13.0 + D, 14.0 + D, cyc));
     if (anim.upper) { anim.upper.rotation.x = LEAN * leanK + 0.085 * crouchK + 0.055 * stanceK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
-    if (anim.tailPivot) { anim.tailPivot.rotation.x = 0.17 * stanceK + 0.05 * breath; anim.tailPivot.rotation.y = 0.06 * Math.sin(tt * 1.7) * breath; for (const ts of anim.tailSegs || []) ts.node.rotation.x = ts.baseRx + 0.04 * ts.i * stanceK; }
+    if (anim.tailPivot) { const tailK = sstep(0.3, 0.97, openK); anim.tailPivot.rotation.x = 0.42 * stanceK + 0.12 * breath; anim.tailPivot.rotation.y = 0.06 * Math.sin(tt * 1.7) * breath; for (const ts of anim.tailSegs || []) { ts.node.position.y = ts.y0 * tailK - anim.tailPivot.position.y; ts.node.rotation.x = -ts.pitch * tailK + 0.04 * ts.i * stanceK; } }
     // weight: the monster flinches at each impact and leans into the breath (reviewers: it read as a figurine)
     let flinch = 0; { const d = tt - lastHitT; if (d > 0 && d < 0.4) flinch = (1 - d / 0.4) * Math.sin(d * 42); }
     monster.rotation.z = 0.016 * flinch;
