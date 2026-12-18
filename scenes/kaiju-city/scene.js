@@ -21,8 +21,60 @@ const C = {
   glass: '#5d7d8c', lit: '#ffd98a', olive: '#5a6136', oliveDark: '#454b2a', rubble: '#8d8578', ink: '#2e2a24',
 };
 const PORTRAIT = typeof window !== 'undefined' && window.innerWidth < window.innerHeight;
-const H = createHarness({ ground: C.concrete, mood: 'night', lens: { taps: 24 }, light: { mapSize: 2048 }, view: { pitch: PORTRAIT ? 46 : 43, dist: PORTRAIT ? 106 : 96, target: [0, PORTRAIT ? 8 : 7, PORTRAIT ? -2 : -4], subjectY: -0.12 }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });   // portrait: dist 106/target per Claude's prototype; subjectY -0.12 is the real portrait framing control (harness recomputes target z in portrait, Claude round-2 find)
+const ASPECT = typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 16 / 9;
+// round 13 (MAX): on screens WIDER than the authored 16:9 (his phone in landscape is ~2.17:1) the city sat in a
+// band across the middle with a big empty sky above it. The default camera now pulls in (and tips down 2 deg) as
+// the frame widens past 16:9, so the city fills the frame; 16:9 and narrower - portrait included - keep the
+// authored framing exactly. At 2.17:1 the factor is 0.84 (dist 96 -> 80.9); it is clamped at 0.72.
+const WIDE_K = !PORTRAIT && ASPECT > 16 / 9 ? Math.max(0.72, Math.pow((16 / 9) / ASPECT, 0.85)) : 1;
+const VIEW0 = { pitch: PORTRAIT ? 46 : (WIDE_K < 1 ? 45 : 43), dist: (PORTRAIT ? 106 : 96) * WIDE_K, target: [0, PORTRAIT ? 8 : 7, PORTRAIT ? -2 : -4] };
+const H = createHarness({ ground: C.concrete, mood: 'night', lens: { taps: 24 }, light: { mapSize: 2048 }, view: { pitch: VIEW0.pitch, dist: VIEW0.dist, target: VIEW0.target, subjectY: -0.12 }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });   // portrait: dist 106/target per Claude's prototype; subjectY -0.12 is the real portrait framing control (harness recomputes target z in portrait, Claude round-2 find)
 const { flags } = H;
+// ---------- round 13 (MAX): pinch zooms toward the fingers; double-tap returns to the default view ----------
+// The kit's pinch only changes view.dist round a fixed target, so zooming always centred on the monster. Here the
+// camera TARGET is slid toward the ground point under the pinch midpoint (or the wheel cursor) by the same factor
+// the distance just changed by - the whole camera rig scales about that point, so the spot under your fingers
+// stays put on screen while everything else grows round it. Drag/orbit are untouched. A double tap restores the
+// opening view (position, angle, zoom) in one go; because a single tap is the kit's fold gesture, the second tap
+// first re-asserts the fold state the first tap found, cancelling its toggle before the hinges have moved far.
+{
+  const DEF = { yaw: H.view.yaw, pitch: H.view.pitch, dist: H.view.dist, tx: H.target.x, ty: H.target.y, tz: H.target.z };
+  const myPtrs = new Map(); let pinchPt = null, pinchT = -1e4, wheelPt = null, wheelT = -1e4, lastDist = H.view.dist;
+  const stamp = (e) => {   // capture phase: runs BEFORE the kit's own pointer handlers, so the midpoint is the pre-move one
+    if (e.type === 'pointerdown') myPtrs.set(e.pointerId, [e.clientX, e.clientY]); else if (myPtrs.has(e.pointerId)) myPtrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (myPtrs.size === 2) { const [a, b] = [...myPtrs.values()]; pinchPt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; pinchT = performance.now(); }
+  };
+  addEventListener('pointerdown', stamp, true); addEventListener('pointermove', stamp, true);
+  const drop = (e) => { myPtrs.delete(e.pointerId); if (myPtrs.size < 2) pinchPt = null; };
+  addEventListener('pointerup', drop, true); addEventListener('pointercancel', drop, true);
+  H.renderer.domElement.addEventListener('wheel', (e) => { wheelPt = [e.clientX, e.clientY]; wheelT = performance.now(); }, true);
+  H.onStep(() => {   // step hooks run before the camera is placed, so the shifted target is used by this very frame
+    if (pendingReset) {   // a double tap was seen since the last step: undo the fold toggle it caused, then reset the camera (see below)
+      pendingReset = false; H.setOpen(pairOpen);
+      H.view.yaw = H.view.tyaw = DEF.yaw; H.view.pitch = H.view.tpitch = DEF.pitch; H.view.dist = lastDist = DEF.dist;
+      H.target.set(DEF.tx, DEF.ty, DEF.tz); return;
+    }
+    const d = H.view.dist, k = d / lastDist; lastDist = d;
+    if (Math.abs(k - 1) < 1e-4) return;
+    const now = performance.now(), pt = now - pinchT < 500 && pinchPt ? pinchPt : now - wheelT < 500 ? wheelPt : null;
+    if (!pt) return;
+    const g = H.groundAt(pt[0] / innerWidth * 2 - 1, -(pt[1] / innerHeight) * 2 + 1); if (!g) return;
+    H.target.set(g.x + (H.target.x - g.x) * k, g.y + (H.target.y - g.y) * k, g.z + (H.target.z - g.z) * k);
+    H.target.x = THREE.MathUtils.clamp(H.target.x, -60, 60); H.target.z = THREE.MathUtils.clamp(H.target.z, -55, 42); H.target.y = THREE.MathUtils.clamp(H.target.y, 0, 30);
+  });
+  // The reset itself is deferred to the next step hook (pendingReset above): the kit registers its own tap
+  // handler at H.start(), AFTER this scene code, so its fold toggle lands after anything done inside the event
+  // itself - the step hook is the first moment guaranteed to have the last word. pairOpen is the fold state the
+  // FIRST tap of the pair found (openness has not moved yet at that instant, whichever handler ran first).
+  let lastTapT = -1e4, lastTapXY = null, pairOpen = true, pendingReset = false;
+  addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const now = performance.now();
+    if (lastTapXY && now - lastTapT < 320 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 48 && myPtrs.size === 0) {
+      pendingReset = true; lastTapT = -1e4; lastTapXY = null;
+    } else { lastTapT = now; lastTapXY = [e.clientX, e.clientY]; pairOpen = (H.openness ?? 1) > 0.5; }
+  });
+}
 const D = P2.draw2;
 let rnd = P2.rng(4242);
 const between = (a, b) => a + rnd() * (b - a);
@@ -371,7 +423,7 @@ place(onRoof(flameCluster(0.7, 950), 12.3), 15.3, -13, -24, 0.8); H.lamp(-13, 13
 // Each side fire is a flame cluster on a wall (same popup hinge position as its tower, so it rides the fold), with a smoke emitter above it (see the life block).
 anim.sideFires = [];
 for (const [tx, tz, dx, y, dz, fs, sd, yaw] of [
-  [8, -25, 2.2, 9.2, 4.4, 0.85, 1010, 0],     // front wall of the tallest tower (it also burns on top): the fire engine's target (index 0)
+  [8, -25, 2.2, 9.2, 5.6, 0.85, 1010, 0],     // front wall of the tallest tower (it also burns on top): the fire engine's target (index 0). Round 13 (MAX): dz 4.4 -> 5.6 - the wall face is at local z 4.1 (tower depth 8.2), so the flames now stand 1.5 proud of the wall instead of 0.3; at the old offset they read as not-yet-lit from the default camera. The water target, splash and smoke all key off this fire's `at`, so they move with it; the 14.5 s cycle is untouched
   [30, 3, 1.6, 6.3, 4.4, 0.8, 1020, 0],       // front wall of the avenue-side tower
   [36, -4, -2.6, 7.6, 4.4, 0.75, 1030, 0],
   [-13, -24, 1.2, 5.4, 4.4, 0.65, 1040, 0],
@@ -439,74 +491,65 @@ const laneZ = (east, x) => {
   return east ? Math.min(laneOwn(true, x), zo - OPP_GAP) : laneOwn(false, x);
 };
 tank(-17, 1, -1.37, true); tank(16.2, -1.5, 1.48, true);
-// ===== round 12 (MAX): the tanks are tracked vehicles that patrol a small zone round their home spot and come back to it to fire =====
-// Every tank follows a fixed script that repeats with the 27.1 s act cycle (a pure function of the cycle time, so folding / restarting needs no state):
-//   cycle 0 - 9.4   : parked at home, facing the monster (the volley is 5 - 9; the shells start from this home muzzle exactly as before)
-//   cycle 9.4 - 27.1: patrol (at most 17.5 s): PIVOT on the spot (tracks counter-rotating, 1.2 rad/s), stop, drive STRAIGHT (1.3 u/s, ease in / out), stop, pivot ... and back home, then pivot to the home heading
-// Never a car-style curve: a leg is either a pure turn (position fixed) or a pure straight line (heading fixed).
-const TK_W = 1.2, TK_V = 1.3, TK_C0 = 9.4, TK_CYC = 27.1, TK_TMAX = TK_CYC - TK_C0;
+// ===== round 13 (MAX): the tanks ROAM a bounded zone and fire without ever stopping =====
+// Round 12's fixed patrol scripts are gone (MAX: they drove out and came straight back to the same slot,
+// and they only fired while parked at home). Each tank is now a small state machine: PIVOT on the spot
+// (tracked style, hull yaw rate 1.2 rad/s), drive STRAIGHT to a random point inside its zone (1.3 u/s),
+// pause, pick another point. It never returns to a home slot - the zone is its whole world - and it keeps
+// shooting the whole time (the loop shells below): a slower rate than the old 5-9 s volley, but it never
+// stops, moving or not. The turret keeps the barrel on the monster every frame (round 12b). Zones are
+// hand-checked against the fixed city (towers, parked cars, the fire engine's park spot, the ruins, the
+// monster's feet and tail) and the whole roam is re-measured for clearances in verification.
+const TK_W = 1.2, TK_V = 1.3;   // pivot rate (rad/s) and drive speed (u/s), as round 12
 const tkWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const tkBuild = (home, legs) => {
-  let x = home[0], z = home[1], yw = home[2], t = 0; const seq = [];
-  const pv = (to) => { const d = Math.abs(to - yw); if (d < 0.02) return; const dur = 0.3 + d / TK_W; seq.push({ t0: t, t1: t + dur, k: 'pv', a: yw, b: to }); t += dur; yw = to; };
-  const mv = (px, pz) => { const d = Math.hypot(px - x, pz - z); if (d < 0.02) return; const dur = 0.3 + d / TK_V; seq.push({ t0: t, t1: t + dur, k: 'mv', a: [x, z], b: [px, pz], yw }); t += dur; x = px; z = pz; };
-  for (const L of legs) {
-    if (L.pv !== undefined) pv(L.pv);   /* explicit (unwrapped) heading: the pivot sweeps the way the number says */
-    else if (L.face !== undefined) pv(yw + tkWrap(L.face - yw));
-    else if (L.rv) mv(L.rv[0], L.rv[1]);   /* reverse: backs straight up, heading fixed */
-    else if (L.go) { pv(yw + tkWrap(Math.atan2(-(L.go[0] - x), -(L.go[1] - z)) - yw)); mv(L.go[0], L.go[1]); }   /* turn the nose onto the target, then forward */
-    else { seq.push({ t0: t, t1: t + L.w, k: 'w' }); t += L.w; }
-  }
-  return { home, seq, T: t, end: [x, z, yw] };
-};
-const tkPose = (P, u, out) => {
-  out[0] = P.home[0]; out[1] = P.home[1]; out[2] = P.home[2]; if (u < 0) return out;
-  if (u >= P.T) { out[0] = P.end[0]; out[1] = P.end[1]; out[2] = P.end[2]; return out; }
-  let x = P.home[0], z = P.home[1], yw = P.home[2];
-  for (const q of P.seq) {
-    if (u >= q.t1) { if (q.k === 'pv') yw = q.b; else if (q.k === 'mv') { x = q.b[0]; z = q.b[1]; } continue; }
-    const k = (u - q.t0) / (q.t1 - q.t0), e = k * k * (3 - 2 * k);
-    if (q.k === 'pv') yw = q.a + (q.b - q.a) * e; else if (q.k === 'mv') { x = q.a[0] + (q.b[0] - q.a[0]) * e; z = q.a[1] + (q.b[1] - q.a[1]) * e; }
-    break;
-  }
-  out[0] = x; out[1] = z; out[2] = yw; return out;
-};
-const TK_N = Math.PI / 2;   /* facing +x is yaw -pi/2, facing -x is yaw +pi/2 (forward = local -z) */
-const TK_PLAN = [
-  /* A (-24.5,17.7; was x -30, where its rear touched the ruin cards: those lie at x <= -20.5): shuttles east along the kerb; its turns are explicit headings that sweep through "north", so the barrel never swings over the lane */
-  [{ pv: -TK_N }, { go: [-21.5, 17.7] }, { w: 0.8 }, { pv: TK_N }, { go: [-24.5, 17.7] }, { w: 0.5 }, { pv: 0.15 }],
-  /* B (-3,8.3): forward (north, away from the lane), a small turn each way, then straight back in reverse along its own heading */
-  [{ go: [-2.85, 6.8] }, { w: 0.8 }, { pv: 0.45 }, { w: 0.6 }, { pv: -0.6 }, { w: 0.6 }, { pv: -0.15 }, { w: 0.4 }, { rv: [-3, 8.3] }],
-  /* C (14.5,17.7): shuttles west along the kerb */
-  [{ pv: TK_N }, { go: [11.5, 17.7] }, { w: 0.8 }, { pv: -TK_N }, { go: [14.5, 17.7] }, { w: 0.5 }, { pv: -0.1 }],
-  /* D (-17,1): forward toward the monster, a small turn each way, back in reverse along its own heading (the parked car at (-17.2,-4) stays well clear) */
-  [{ go: [-14.06, 0.4] }, { w: 0.6 }, { pv: -0.87 }, { w: 0.5 }, { pv: -1.87 }, { w: 0.5 }, { pv: -1.37 }, { w: 0.4 }, { rv: [-17, 1] }],
-  /* E (16.2,-1.5): backs off east, a small turn each way, drives forward home (the fire engine parks at z <= -4.75: the barrel never turns north) */
-  [{ rv: [18.4, -1.32] }, { w: 0.6 }, { pv: 2.08 }, { w: 0.5 }, { pv: 0.88 }, { w: 0.5 }, { pv: 1.48 }, { w: 0.4 }, { go: [16.2, -1.5] }],
+const TK_ZONE = [   // [x0, x1, z0, z1] the tank CENTRE may reach; the hull reaches up to 2.45 further (corner), the barrel tip up to 3.65
+  [-30.5, -18.5, 17.0, 18.5],   // A: the south kerb, west end (ruin cards stand at z >= 20.6, nearest rotated corners z 18.17 around x -20.5; the first roam measurement put the hull only 0.04 from a ruin card at cap 18.8, so the cap is 18.5 - measured clearance after the trim is in the round-13 verification notes)
+  [-8.5, 2.5, 6.4, 8.8],        // B: north of the avenue (the monster's toes reach z ~3.9; a south-facing nose reaches 6.4 - 2.1 = 4.3)
+  [8.5, 20.5, 17.0, 18.8],      // C: the south kerb, east end (mirror of A)
+  [-21.0, -12.5, 0.6, 4.0],     // D: the west side street (parked car at (-17.2,-4) reaches z -2.2, hull min z 0.6 - 2.45 = -1.85; tower (-28,-1) face x -23.9, hull min x -21 - 2.45 = -23.45)
+  [13.5, 20.5, -1.9, 1.2],      // E: east of the plaza (the parked fire engine spans z -11.35..-4.65 at x 13.25..15.95; hull min z -1.9 - 2.45 = -4.35; parked car (16,6.5) face z ~4.6, hull max z 1.2 + 2.45 = 3.65)
 ];
+const roamPick = (r) => {   // a new target point in the zone, at least 2.2 away (else the leg would be all pivot, no drive)
+  const Z = r.zone; let px = r.x, pz = r.z;
+  for (let k = 0; k < 16; k++) { px = Z[0] + r.rng() * (Z[1] - Z[0]); pz = Z[2] + r.rng() * (Z[3] - Z[2]); if (Math.hypot(px - r.x, pz - r.z) >= 2.2) break; }
+  r.tx = px; r.tz = pz; r.state = 'pivot';
+};
+const roamStep = (r, dt) => {   // tracked movement only: a leg is a pure pivot or a pure straight drive, never a car-style curve
+  if (r.state === 'wait') { r.wait -= dt; if (r.wait <= 0) roamPick(r); return; }
+  if (r.state === 'pivot') {
+    const want = Math.atan2(-(r.tx - r.x), -(r.tz - r.z)), d = tkWrap(want - r.yaw), rate = TK_W * Math.min(1, Math.abs(d) / 0.5 + 0.2);
+    r.yaw += Math.max(-rate * dt, Math.min(rate * dt, d));
+    if (Math.abs(tkWrap(want - r.yaw)) < 0.03) r.state = 'drive';
+    return;
+  }
+  const dist = Math.hypot(r.tx - r.x, r.tz - r.z);
+  if (dist < 0.1) { r.state = 'wait'; r.wait = 0.4 + r.rng() * 0.9; return; }
+  const v = TK_V * Math.min(1, dist / 1.4 + 0.15);
+  r.x -= Math.sin(r.yaw) * v * dt; r.z -= Math.cos(r.yaw) * v * dt;   // forward is local -z
+  r.x = Math.max(r.zone[0], Math.min(r.zone[1], r.x)); r.z = Math.max(r.zone[2], Math.min(r.zone[3], r.z));
+};
 const MON_AIM = [0, -3], TK_TIP = 3.15;   /* the monster stands at (0, -3); the turret pivot is 0.5 behind the hull's centre line start, the barrel tip 3.15 from the pivot */
 const tkAim = (x, z, yw, o) => {   /* world turret heading (forward = local -z) that points the barrel at the monster, from a hull at (x,z) heading yw */
   const px = x - 0.5 * Math.sin(yw), pz = z - 0.5 * Math.cos(yw), ya = Math.atan2(-(MON_AIM[0] - px), -(MON_AIM[1] - pz));
   o[0] = px; o[1] = pz; o[2] = ya; o[3] = px - TK_TIP * Math.sin(ya); o[4] = pz - TK_TIP * Math.cos(ya); return o;
 };
 const TK_HOME = [[-24.5, 17.7, 0.15], [-3, 8.3, -0.15], [14.5, 17.7, -0.1], [-17, 1, -1.37], [16.2, -1.5, 1.48]];
-anim.tankRig = anim.tanks.map((h, i) => {
-  const P = tkBuild(TK_HOME[i].slice(), TK_PLAN[i]);
-  if (P.T > TK_TMAX - 0.2) console.warn('tank patrol too long', i, P.T);
-  const e = Math.hypot(P.end[0] - P.home[0], P.end[1] - P.home[1]) + Math.abs(P.end[2] - P.home[2]); if (e > 0.03) console.warn('tank patrol does not end at home', i, e);
-  return { h, P, pose: TK_HOME[i].slice() };
-});
-// the car detours (laneOwn) keep working on a STATIC rectangle per tank: the envelope of everything its HULL (x +-1.25, z -2.1..+1.3) and its turret's barrel tip sweep over a whole cycle
+anim.tankRig = anim.tanks.map((h, i) => ({ h, home: TK_HOME[i], zone: TK_ZONE[i], rng: P2.rng(5200 + i * 17), x: TK_HOME[i][0], z: TK_HOME[i][1], yaw: TK_HOME[i][2], state: 'wait', wait: 1.2 + i * 0.8, tx: TK_HOME[i][0], tz: TK_HOME[i][1], flashT: -9, aim: [0, 0, 0, 0, 0], tip: [0, 1.4, 0] }));
+// the car detours (laneOwn) keep working on a STATIC rectangle per tank: the envelope of everything its HULL
+// (x +-1.25, z -2.1..+1.3, sampled over every heading) and its turret's barrel tip can sweep inside its whole ZONE
 {
-  const out = [0, 0, 0], aim = [0, 0, 0, 0, 0];
+  const aim = [0, 0, 0, 0, 0];
   anim.tankRig.forEach((r, i) => {
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const ext = (wx, wz) => { x0 = Math.min(x0, wx); x1 = Math.max(x1, wx); z0 = Math.min(z0, wz); z1 = Math.max(z1, wz); };
-    for (let u = 0; u <= r.P.T + 0.05; u += 0.05) { tkPose(r.P, u, out); const c = Math.cos(out[2]), sn = Math.sin(out[2]);
-      for (const [lx, lz] of [[-1.25, -2.1], [1.25, -2.1], [1.25, 1.3], [-1.25, 1.3]]) ext(out[0] + lx * c + lz * sn, out[1] - lx * sn + lz * c);
-      tkAim(out[0], out[1], out[2], aim); ext(aim[3], aim[4]); }
-    tkAim(r.P.home[0], r.P.home[1], r.P.home[2], aim);
+    const Z = r.zone;
+    for (let px = Z[0]; px <= Z[1] + 0.01; px += 0.75) for (let pz = Z[2]; pz <= Z[3] + 0.01; pz += 0.75) {
+      for (let a = 0; a < 16; a++) { const yw = a / 16 * Math.PI * 2, c = Math.cos(yw), sn = Math.sin(yw);
+        for (const [lx, lz] of [[-1.25, -2.1], [1.25, -2.1], [1.25, 1.3], [-1.25, 1.3]]) ext(px + lx * c + lz * sn, pz - lx * sn + lz * c); }
+      tkAim(px, pz, 0, aim); ext(aim[3], aim[4]);
+    }
+    tkAim(r.home[0], r.home[1], r.home[2], aim);
     OBS[i] = { x0, x1, z0, z1, muzzle: [aim[3], aim[4]] };
-    r.aim = [0, 0, 0, 0, 0]; r.tip = [aim[3], 1.4, aim[4]];
+    r.tip = [aim[3], 1.4, aim[4]];
   });
 }
 const sfx = (text, w, x, z, yaw, s = 1) => {
@@ -599,7 +642,7 @@ for (let k = 0; k < 16; k++) {
 const RUN_B = { x0: -34, x1: 34, z0: -25.6, z1: 17.7 };   // round 11 (MAX): pulled in to the middle of the city: inside the two outermost buildings' inner edges (x +-33.9), between the river (z < -26) and the wreckage band (z >= 18.0; the kerb ends at 17.8)
 // "denser" (MAX): 24 runners (was 20), and 3 of every 5 destinations / start points fall in the part of the ground the default camera actually shows (RUN_VIEW); the rest are anywhere on the ground, so they still roam all of it
 const RUN_N = 24, RUN_VIEW = { x0: -30, x1: 30, z0: -12, z1: 16 }, RUN_P = 0.5, RUN_CORP = 8;   // RUN_CORP: at most 8 scorched bodies lying at once
-const RUN_V0 = 1.7, RUN_VR = 1.1;   // round 11: running speed 1.7-2.8 units/s (was 3.0-4.8)
+const RUN_V0 = 0.8, RUN_VR = 0.5;   // round 13 (MAX): actually slow them down this time - 0.8-1.3 units/s (round 11 only got them to 1.7-2.8 despite the report claiming this range; the weave/wobble frequencies are unchanged)
 // Solids the runners steer round: every tower (incl. the burning one), the monster, all five tanks, all 16 wreckage cards, the three parked cars, and the fire engine while it is
 // on the street. Footprints are convex hulls of the real mesh vertices in world xz (built once the city stands; the monster's is refreshed 5x a second as it moves).
 // NOT solids: the five driving cars, the tiny static standing people, rubble mounds / shard cards on the ground, lamps and the flame/smoke effects.
@@ -666,7 +709,7 @@ const runnerNew = (R, i, first) => {   // a runner at a free spot (a replacement
   const ang = rr() * 6.283; a.hx = Math.cos(ang); a.hz = Math.sin(ang); a.px = a.x; a.pz = a.z; runnerGoal(R, a); return a;
 };
 const runnerInit = (R) => {
-  R.ag = []; R.rr = P2.rng(4201); R.corp.length = 0; R.slots.fill(false); R.lastBurn = -9; R.resp = 0; R.t = 0; R.acc = 0;
+  R.ag = []; R.rr = P2.rng(4201); R.corp.length = 0; R.slots.fill(false); R.lastBurn = -9; R.resp = 0; R.t = 0; R.acc = 0; R.clearT = 0; R.disc = null; R.wasBeam = false;
   for (let i = 0; i < R.N; i++) R.ag.push(runnerNew(R, i, true));
   for (let s = 0; s < RUN_CORP; s++) R.im.setMatrixAt(R.N + 1 + s, _rm0);
   for (const b of anim.burnAt || []) { b.ramp = 0; b.object.rotation.x = Math.PI; }
@@ -697,8 +740,11 @@ const runnerStep = (R, dt) => {   // one fixed sim step: steer toward the goal, 
     a.pt += dt; if (a.pt > 1.4) { if (Math.hypot(a.x - a.px, a.z - a.pz) < 1.5) { runnerGoal(R, a); a.hx = -a.hx * 0.3 + dx * 0.7; a.hz = -a.hz * 0.3 + dz * 0.7; } a.px = a.x; a.pz = a.z; a.pt = 0; }   // not getting anywhere (a pocket between solids): pick a new goal
   }
   R.t += dt;
-  if (R.fires.length && R.t - R.lastBurn > 1.2 && R.corp.length < RUN_CORP) for (let i = 0; i < R.ag.length; i++) {   // caught in a ground fire (a disc of 2.0 x that fire's size round its centre)
-    const a = R.ag[i]; if (R.t - a.born < 0.8) continue; let hit = false; for (const f of R.fires) if (Math.hypot(a.x - f[0], a.z - f[1]) < f[2]) hit = true; if (hit) { runnerBurn(R, i); break; }
+  if ((R.fires.length || R.disc) && R.t - R.lastBurn > 1.2 && R.corp.length < RUN_CORP) for (let i = 0; i < R.ag.length; i++) {   // round 13: caught by the BREATH itself, at the moment it lands - inside the landing disc's ellipse, or in a ground/trail fire (a disc of 2.0 x that fire's size round its centre). Both lists only exist while the jet is on (the driver empties them otherwise), so nobody dies from yesterday's embers any more
+    const a = R.ag[i]; if (R.t - a.born < 0.8) continue; let hit = false;
+    if (R.disc) { const ex = (a.x - R.disc[0]) / R.disc[2], ez = (a.z - R.disc[1]) / R.disc[3]; if (ex * ex + ez * ez < 1) hit = true; }
+    if (!hit) for (const f of R.fires) if (Math.hypot(a.x - f[0], a.z - f[1]) < f[2]) hit = true;
+    if (hit) { runnerBurn(R, i); break; }
   }
 };
 const _rc = new THREE.Color(), _rm0 = new THREE.Matrix4().makeScale(0, 0, 0), _rX = new THREE.Vector3(1, 0, 0), _rm = new THREE.Matrix4(), _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _rv = new THREE.Vector3(), _rsc = new THREE.Vector3(), _rY = new THREE.Vector3(0, 1, 0), _rZ = new THREE.Vector3(0, 0, 1);
@@ -750,21 +796,23 @@ const aimAt = (g, from, to) => { const d = to.clone().sub(from), L = d.length();
   mkMissile(0, [-4.0, 17.5, -6.9], [{ t0: 5.3, fly: 1.2, boom: 0.65 }], 301);
   mkMissile(1, [2.2, 21.5, -0.5], [{ t0: 6.5, fly: 1.2, boom: 0.65 }], 331);
   mkMissile(0, [-3.5, 13, 0.6], [{ t0: 7.4, fly: 1.1, boom: 0.65 }], 361);
-  // tank shells: bright tracers from the two firing tanks
-  const mkShell = (from, to, shots, seed, ti) => {
+    // tank shells (round 13, MAX): bright tracers, but now each tank fires on its OWN repeating timer, all
+  // cycle long, from wherever it currently roams - the launch point is the live barrel tip and the hit is
+  // raycast at launch (first surface, tip compensation) exactly like the missiles. Periods 5.4-6.6 s per
+  // tank, jittered x0.85-1.15, staggered first shots at 5.0-10.2 s: slower than the old 5-9 s volley
+  // burst, but the fire never stops, moving or not.
+  anim.loopShells = [];
+  const SHELL_AIM = [[-2.5, 3, 1.2], [-1, 3.8, 1.5], [1.6, 3.5, 1.4], [-3, 8, -2], [3.5, 10, -6.6]];   // per tank A-E: the monster point each gun is laid on (the old volley's aim points)
+  const SHELL_PERIOD = [6.2, 5.4, 5.9, 6.6, 5.7];
+  const mkLoopShell = (ti, seed) => {
     const g = new THREE.Group();
     const s = P3.makeCard([[0, -0.16], [0.95, -0.1], [1.25, 0], [0.95, 0.1], [0, 0.16]], { ...cardOpts(), seed, paint: (P) => { P.fill('#ffe9a8'); P.innerShade('#e8641e', { alpha: 0.4, blurPx: 2 }); }, glowColor: '#ffc45a', glow: 2.6 });
     g.add(s);
-    const start = new THREE.Vector3(...from), aim = new THREE.Vector3(...to);
-    g.scale.setScalar(0.85);
-    g.position.copy(start); H.scene.add(g);
+    g.scale.setScalar(0.85); g.visible = false; H.scene.add(g);
     const boom = makeExplosion(0.6, seed + 40);
-    anim.missiles.push({ g, start, aim, to: start.clone(), shots, boom, jet: null, cur: -1, tip: 1.0625, src: ti === undefined ? null : () => anim.tankRig[ti].tip });   // 'to' is raycast at launch in the driver, like the missiles; tip: nose at local +1.25, scale 0.85
+    anim.loopShells.push({ g, boom, aim: new THREE.Vector3(...SHELL_AIM[ti]), ti, period: SHELL_PERIOD[ti], nextT: 5.0 + ti * 1.3, state: 0, t: 0, n: 0, fly: 0.5, boomT: 0.35, from: new THREE.Vector3(), to: new THREE.Vector3() });
   };
-  mkShell([OBS[2].muzzle[0], 1.4, OBS[2].muzzle[1]], [1.6, 3.5, 1.4], [{ t0: 5.8, fly: 0.5, boom: 0.35 }, { t0: 7.8, fly: 0.5, boom: 0.35 }], 601, 2);
-  mkShell([12.6, 1.4, -1.8], [3.5, 10, -6.6], [{ t0: 6.9, fly: 0.55, boom: 0.35 }, { t0: 8.2, fly: 0.55, boom: 0.35 }], 641, 4);
-  /* round 12: the other three tanks fire too (they are home and aimed during the volley); same shell, first-surface hit and tip compensation */
-  for (const [i, aim, t0, fl, sd] of [[0, [-2.5, 3, 1.2], 5.15, 0.5, 611], [3, [-3, 8, -2], 5.6, 0.5, 631], [1, [-1, 3.8, 1.5], 6.95, 0.45, 621]]) { mkShell([OBS[i].muzzle[0], 1.4, OBS[i].muzzle[1]], aim, [{ t0, fly: fl, boom: 0.35 }], sd, i); anim.missiles[anim.missiles.length - 1].noFlinch = true; }   /* one shot each, no monster flinch: they fly in the gaps between the original hits' 0.4 s flinch windows (cycle 6.3-6.9, 7.45-8.1, 8.3-9.15), so the first-surface raycast taken at launch is never on a shaking monster */
+  for (let ti = 0; ti < 5; ti++) mkLoopShell(ti, 601 + ti * 10);
 }
 
 // ---------- fighter jets circling overhead ----------
@@ -990,7 +1038,7 @@ if (!flags.TEST) {
       const z1 = laneZ(east, cx), slope = (laneZ(east, cx + 0.3) - laneZ(east, cx - 0.3)) / 0.6;
       c.h.group.position.x = cx; c.h.group.position.z = z1; c.h.group.rotation.y = Math.atan2(dir, dir * slope);
     }
-    for (const r of anim.tankRig) { tkPose(r.P, ((cyc - TK_C0) % TK_CYC + TK_CYC) % TK_CYC, r.pose); const g = r.h.group; g.position.x = r.pose[0]; g.position.z = r.pose[1]; g.rotation.y = r.pose[2]; tkAim(r.pose[0], r.pose[1], r.pose[2], r.aim); r.tip[0] = r.aim[3]; r.tip[2] = r.aim[4]; if (openK > 0.97) r.h.tg.rotation.y = tkWrap(r.aim[2] - r.pose[2]); }   /* round 12: the tracked patrol (script above); round 12b: the turret keeps the barrel on the monster every frame, whatever the hull does */
+    for (const r of anim.tankRig) { if (standing) roamStep(r, dt); const g = r.h.group; g.position.x = r.x; g.position.z = r.z; g.rotation.y = r.yaw; tkAim(r.x, r.z, r.yaw, r.aim); r.tip[0] = r.aim[3]; r.tip[2] = r.aim[4]; if (openK > 0.97) r.h.tg.rotation.y = tkWrap(r.aim[2] - r.yaw); }   /* round 13: the free roam (zones above); round 12b kept: the turret keeps the barrel on the monster every frame, whatever the hull does */
     if (anim.truck) {   // fire engine: enters AFTER fire and smoke, parks, then sprays; stays (spraying) until the world folds
       const TR = anim.truck, g = TR.h.group, sf = anim.sideFires[0];
       if (openK > 0.5 && smokeClock < TRK.T0) { TR.latched = false; TR.sc = 0; }
@@ -1053,6 +1101,26 @@ if (!flags.TEST) {
       }
       if (!active) { m.cur = -1; m.g.visible = false; if (m.boom) m.boom.visible = false; }
     }
+    for (const m of anim.loopShells || []) {   // round 13: the tanks' continuous fire - each shell is a small state machine on animT (idle -> fly 0.5 s -> boom 0.35 s -> re-arm at the tank's own period)
+      if (!fx) { m.g.visible = false; m.boom.visible = false; m.state = 0; continue; }
+      const r = anim.tankRig[m.ti];
+      if (m.state === 0) {
+        if (standing && r && tt >= m.nextT) {   // launch from the LIVE barrel tip, wherever the tank has roamed to; the hit is raycast now, on the monster as it stands
+          m.from.set(r.tip[0], 1.4, r.tip[2]);
+          const S = meshHit(m.from, m.aim), dir = m.aim.clone().sub(m.from).normalize();
+          m.boom.position.copy(S).addScaledVector(dir, -0.25); m.to.copy(S).addScaledVector(dir, -(0.25 + 1.0625));   // boom 0.25 proud of the surface, model stopped short by its tip (1.25 x 0.85), as the missiles
+          m.boom.rotation.y = Math.atan2(m.boom.position.x, m.boom.position.z + 3); aimAt(m.g, m.from, m.boom.position);
+          m.state = 1; m.t = 0; r.flashT = tt;
+        }
+      } else if (m.state === 1) {
+        m.t += dt;
+        if (m.t < m.fly) { m.g.position.lerpVectors(m.from, m.to, m.t / m.fly); m.g.visible = true; m.boom.visible = false; }
+        else { m.state = 2; m.t = 0; m.g.visible = false; lastHitT = tt; }   // shell hits flinch the monster, as the old volley's did
+      } else {
+        m.t += dt; m.boom.visible = true; const k = Math.min(1, m.t / m.boomT); m.boom.scale.setScalar(0.5 + k * 1.5);
+        if (m.t >= m.boomT) { m.state = 0; m.boom.visible = false; m.n++; m.nextT = tt + m.period * (0.85 + 0.3 * jhash(m.ti * 91 + m.n, 7)); }
+      }
+    }
     for (const j of anim.jets || []) {
       j.g.visible = standing && standClock > 0.1;   // jets fly IN from far/high once the city stands
       const a = j.phase + tt * j.speed * j.dir;
@@ -1093,7 +1161,15 @@ if (!flags.TEST) {
         if (R.obs && anim.monsterH && smokeClock - R.monT > 0.2 || !R.mon) { R.mon = worldHull(anim.monsterH.group, 14, [anim.beam, anim.roar, ...(anim.rings || [])]); R.monT = smokeClock; }
         const TRg = anim.truck && anim.truck.h.group; R.truckPoly = null;
         if (TRg && TRg.visible) { const c = Math.cos(TRg.rotation.y), sn = Math.sin(TRg.rotation.y); R.truckPoly = [[-1.4, -3.45], [1.4, -3.45], [1.4, 3.25], [-1.4, 3.25]].map(([lx, lz]) => [TRg.position.x + lx * c + lz * sn, TRg.position.z - lx * sn + lz * c]); R.truckPoly = hull2(R.truckPoly); }
-        R.fires.length = 0; for (const f of [...anim.groundFires, ...anim.trailFires]) if (f.visible && live) R.fires.push([f.position.x, f.position.z, 2.0 * (f.userData.gs || 0.7)]);   // the burn discs
+        // round 13 (MAX): the scorch trigger is the BREATH ITSELF, only while the jet is on - the landing disc (an
+        // ellipse fitted inside the spread discs, which ride the impact point) plus the ground/trail fires at it.
+        // Before round 13 the disc had no trigger at all and the ground fires kept killing people seconds after
+        // the jet had moved on, which is why the deaths never matched the spray MAX was watching.
+        const beamOn = live && !!(anim.beam && anim.beam.visible), sp0 = (anim.spread || [])[0];
+        R.fires.length = 0; if (beamOn) for (const f of [...anim.groundFires, ...anim.trailFires]) if (f.visible) R.fires.push([f.position.x, f.position.z, 2.0 * (f.userData.gs || 0.7)]);
+        R.disc = beamOn && sp0 && sp0.visible ? [sp0.position.x, sp0.position.z, 10.5 * sp0.scale.x * 0.88, 10.5 * sp0.scale.x * 0.88 * 0.78] : null;
+        if (R.wasBeam && !beamOn && R.corp.length) R.clearT = R.t + 3.0;   // the breath just ended: every imprint vanishes together, 3 s from now
+        R.wasBeam = beamOn;
         R.tkPolys.length = 0; R.carPolys.length = 0; R.carInfo.length = 0; for (const r of anim.tankRig) { const g = r.h.group, cs = Math.cos(g.rotation.y), sn = Math.sin(g.rotation.y); R.tkPolys.push(hull2([[-1.25, -2.1], [1.25, -2.1], [1.25, 3.7], [-1.25, 3.7]].map(([lx, lz]) => [g.position.x + lx * cs + lz * sn, g.position.z - lx * sn + lz * cs]).concat([[r.aim[3], r.aim[4]], [r.aim[3] + 0.3 * Math.cos(r.aim[2]), r.aim[4] - 0.3 * Math.sin(r.aim[2])], [r.aim[3] - 0.3 * Math.cos(r.aim[2]), r.aim[4] + 0.3 * Math.sin(r.aim[2])], [r.aim[0], r.aim[1]]]))); }   /* round 12: the five tanks move, so they are live solids like the cars (rect = hull + barrel tip, and 2.4 more behind the rear so nobody gets squeezed into the slit between a tank and a car lane) */
         for (const c of anim.cars) { const g = c.h.group, cs = Math.cos(g.rotation.y), sn = Math.sin(g.rotation.y); R.carInfo.push([g.position.x, g.position.z, Math.sin(g.rotation.y), Math.cos(g.rotation.y)]); R.carPolys.push(hull2([[-0.94, -1.76], [0.94, -1.76], [0.94, 1.74 + 6.0], [-0.94, 1.74 + 6.0]].map(([lx, lz]) => [g.position.x + lx * cs + lz * sn, g.position.z - lx * sn + lz * cs]))); }   // body + 3.4 lead, car local +z = its heading
         if (!R.started) { runnerInit(R); R.started = true; }
@@ -1105,15 +1181,19 @@ if (!flags.TEST) {
           a.rx = a.x - a.hz * wv; a.rz = a.z + a.hx * wv;
           put(i, a.rx, Math.abs(Math.sin(t * 7 + R.ph[i])) * 0.10, a.rz, 0.22 * Math.sin(t * 17 + R.ph[i]) + 0.18 * Math.max(-1, Math.min(1, a.hx)), R.sc[i] * grow * Math.min(1, (R.t - a.born) / 0.7));   // the left-right wobble of a panicked run + a forward lean + hops
         });
-        // scorched bodies: topple backwards flat in 0.3 s while turning black, lie 4.6 s (smoke for the first ~3.5 s), then shrink away by 5.5 s and free their slot
+        // scorched bodies (round 13, MAX): no toppling show any more - the runner is simply gone and a flat black
+        // silhouette imprint is left on the ground where it stood (flat within 0.15 s, black within 0.2 s). The
+        // imprints do NOT age out one by one: they all stay until the breath is over, then vanish TOGETHER at
+        // R.clearT (the driver sets it to breath-end + 3 s). A wisp of smoke still rises off each fresh imprint.
         for (let ci = R.corp.length - 1; ci >= 0; ci--) {
           const c = R.corp[ci], age = R.t - c.t, idx = R.N + 1 + c.slot, bm = anim.burnAt && anim.burnAt[c.slot];
-          if (age > 5.5) { R.im.setMatrixAt(idx, _rm0); R.slots[c.slot] = false; R.corp.splice(ci, 1); if (bm) { bm.ramp = 0; bm.object.rotation.x = Math.PI; } continue; }
-          _rq.setFromAxisAngle(_rY, c.yaw); _rq2.setFromAxisAngle(_rX, -Math.PI / 2 * sstep(0, 0.3, age)); _rq.multiply(_rq2);
-          _rv.set(c.x, 0.05 * sstep(0, 0.3, age), c.z); _rsc.setScalar(Math.max(0.0001, 0.92 * (1 - sstep(4.6, 5.5, age)))); R.im.setMatrixAt(idx, _rm.compose(_rv, _rq, _rsc));
-          R.im.setColorAt(idx, _rc.lerpColors(R.COL_RUN, R.COL_CHAR, sstep(0, 0.3, age)));
+          if (R.clearT && R.t >= R.clearT) { R.im.setMatrixAt(idx, _rm0); R.slots[c.slot] = false; R.corp.splice(ci, 1); if (bm) { bm.ramp = 0; bm.object.rotation.x = Math.PI; } continue; }
+          _rq.setFromAxisAngle(_rY, c.yaw); _rq2.setFromAxisAngle(_rX, -Math.PI / 2 * sstep(0, 0.15, age)); _rq.multiply(_rq2);
+          _rv.set(c.x, 0.05, c.z); _rsc.setScalar(0.92); R.im.setMatrixAt(idx, _rm.compose(_rv, _rq, _rsc));
+          R.im.setColorAt(idx, _rc.lerpColors(R.COL_RUN, R.COL_CHAR, sstep(0, 0.2, age)));
           if (bm) { bm.object.position.set(c.x, 0.3, c.z); bm.object.rotation.x = 0; bm.ramp = sstep(0.2, 0.8, age) * (1 - sstep(3.4, 4.6, age)); }
         }
+        if (R.clearT && R.t >= R.clearT) R.clearT = 0;
         if (R.im.instanceColor) R.im.instanceColor.needsUpdate = true;
         // jumper: the k-th fall starts at 4.2 + 7k (+-0.3 s), from a random one of the three towers, a random spot on its front face at a random window height
         const jt = t - 4.2, k = Math.floor(jt / 7), lt = jt - 7 * k - 0.3 * (jhash(k, 1) - 0.5) * 2 - 0.3;
@@ -1128,7 +1208,7 @@ if (!flags.TEST) {
       }
     }
     for (const s of anim.searchlights || []) { s.g.visible = stageSearch; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
-    anim.flashes.forEach((f, i) => { f.visible = live && cyc > 5 && cyc < 9 && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
+    anim.flashes.forEach((f, i) => { const r = anim.tankRig[i]; f.visible = live && !!r && tt - r.flashT < 0.14; });   // round 13: a tank's muzzle flash shows for 0.14 s after THAT tank actually fires (the old cyc 5-9 window pattern went away with the volley)
     anim.flames.forEach((f, i) => { f.scale.set((0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3)) * flameK, (0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7)) * flameK, 1); });
     // BREATH LEAN (MAX round 5): the whole upper body folds forward over the hips for the breath - upper pivot only, feet stay put
     const SWEEP_AMP = 0.15, SWEEP_W = 2 * Math.PI * 0.75, JET_K = 0.60;   // jet pitch coefficient: re-aimed from the mouth's measured pose in the new crouch so the landing stays on the discs
