@@ -308,7 +308,7 @@ const tower = (x, z, h, base, seed, o = {}) => {
   const paints = { wall: towerPaint(base, seed, o), roof: roofPaint(base) };
   const node = block(o.w || 8.2, o.d || 8.2, h * 1.12, paints, seed);
   const g = new THREE.Group(); g.add(node); if (o.lean) { node.rotation.z = o.lean; node.position.y = -h * Math.abs(o.lean) * 0.4; }
-  place(foldable(g), h * 1.12, x, z, o.yaw || 0);
+  (anim.obst ||= []).push(place(foldable(g), h * 1.12, x, z, o.yaw || 0));
   return g;
 };
 tower(-32, -22, 14, C.towerA, 101); tower(-13, -24, 11, C.towerB, 103); tower(8, -25, 16, C.towerA, 105);
@@ -332,7 +332,7 @@ const burnPos = [-24, -18], burnH = 15;
     const fx2 = flame(1.7 * s, 3.6 * s, '#e8641e'); fx2.position.set(fx, burnH - 0.2, fz); fx2.rotation.y = Math.PI / 2; tg.add(fx2);
     anim.flames.push(f1, f2, f3, fx2); anim.flameVis.push(f1, f2, f3, fx2);
   }
-  place(foldable(tg), burnH + 3, burnPos[0], burnPos[1], 0.2);
+  (anim.obst ||= []).push(place(foldable(tg), burnH + 3, burnPos[0], burnPos[1], 0.2));
   H.lamp(burnPos[0], burnH + 2, burnPos[1] + 2, 1.4, 16);
 }
 // smoke mounds climbing from the burning tower (attached to a wrapper at the tower)
@@ -453,7 +453,7 @@ const carGroup = (ci, seed) => {
   return g;
 };
 for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16, 6.5, -1.5, 1]]) {
-  place(foldable(carGroup(ci, 220 + ci)), 1.4, cx, cz, cyaw);   // Claude's hookup on parked cars too (MAX)
+  (anim.obst ||= []).push(place(foldable(carGroup(ci, 220 + ci)), 1.4, cx, cz, cyaw));   // Claude's hookup on parked cars too (MAX); also registered as a solid for the runners
 }
 // moving traffic on the avenue: added straight to the scene, driven by the step hook
 {
@@ -523,21 +523,95 @@ for (let k = 0; k < 16; k++) {
 // ---------- round 10 (MAX): twenty panicking runners + an occasional jumper: ONE instanced flat card (a single board, no joints or holes) in a bright amber ----------
 // colour #ffb02e: warm, saturated and bright against the dark-blue night and grey asphalt (the existing standing people are dark #33302c). Height 1.47 at scale 1
 // (cars are 1.37 tall). Own seeded rng so the shared scene rng (and every layout after it) is untouched.
-const RUN_B = { x0: -33, x1: 33, z0: 8.6, z1: 17.6 };   // the runners' whole world: the avenue and its two kerbs, well inside the printed ground (+-48) and clear of the ruins (z >= 18)
+// MAX (final round 10): the runners roam the WHOLE ground (no longer just the avenue); the only rule is that they never go through a solid object.
+// Bounds: x +-44, z -25.6..44 (the printed ground sheet is +-48; z < -26.2 is the river, so they stay on the far-bank promenade side of it).
+const RUN_B = { x0: -44, x1: 44, z0: -25.6, z1: 44 };
+// "denser" (MAX): 24 runners (was 20), and 3 of every 5 destinations / start points fall in the part of the ground the default camera actually shows (RUN_VIEW); the rest are anywhere on the ground, so they still roam all of it
+const RUN_N = 24, RUN_VIEW = { x0: -34, x1: 34, z0: -14, z1: 24 }, RUN_P = 0.6;
+// Solids the runners steer round: every tower (incl. the burning one), the monster, all five tanks, all 16 wreckage cards, the three parked cars, and the fire engine while it is
+// on the street. Footprints are convex hulls of the real mesh vertices in world xz (built once the city stands; the monster's is refreshed 5x a second as it moves).
+// NOT solids: the five driving cars, the tiny static standing people, rubble mounds / shard cards on the ground, lamps and the flame/smoke effects.
+const RUN_M = 1.0, RUN_INF = 3.0;   // hard keep-out distance from a footprint (sim position), and the distance at which steering starts
+const hull2 = (pts) => {
+  pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (pts.length < 3) return pts;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [];
+  for (const q of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  const up = []; for (let i = pts.length - 1; i >= 0; i--) { const q = pts[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  lo.pop(); up.pop(); return lo.concat(up);
+};
+// signed distance from (px,pz) to a convex polygon (negative inside) + the outward unit normal there; a polygon of 2 points is a thin card (a segment)
+const polyNear = (poly, px, pz, out) => {
+  const n = poly.length; let best = 1e9, bx = 0, bz = 0, bi = 0, inside = n >= 3;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
+    let t = L2 > 1e-12 ? ((px - a[0]) * dx + (pz - a[1]) * dz) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const cx = a[0] + t * dx, cz = a[1] + t * dz, d = Math.hypot(px - cx, pz - cz);
+    if (d < best) { best = d; bx = cx; bz = cz; bi = i; }
+    if (n >= 3 && dx * (pz - a[1]) - dz * (px - a[0]) < 0) inside = false;
+    if (n === 2) break;
+  }
+  if (inside) { const a = poly[bi], b = poly[(bi + 1) % n], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1; out[0] = -best; out[1] = dz / L; out[2] = -dx / L; return; }
+  const d = best || 1e-6; out[0] = best; out[1] = (px - bx) / d; out[2] = (pz - bz) / d;
+};
+const worldHull = (grp, yMax = 1e9, skip = null) => {   // visible meshes only; `skip` = subtrees that are light/effects, not solid (the breath beam, roar rings)
+  grp.updateWorldMatrix(true, true); const pts = [], v = new THREE.Vector3(), sk = new Set(); if (skip) for (const o of skip) o && o.traverse((q) => sk.add(q));
+  grp.traverseVisible((o) => { if (!sk.has(o) && o.isMesh && o.geometry && o.geometry.attributes.position) { const a = o.geometry.attributes.position; for (let k = 0; k < a.count; k++) { v.fromBufferAttribute(a, k).applyMatrix4(o.matrixWorld); if (v.y <= yMax) pts.push([v.x, v.z]); } } });
+  return hull2(pts);
+};
 anim.runners = null;
 {
   const shp = (pts) => new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
   const headPts = []; for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; headPts.push([Math.cos(a) * 0.17, 1.30 + Math.sin(a) * 0.17]); }
   const bodyPts = [[-0.10, 0.72], [-0.34, 0], [-0.20, 0], [-0.02, 0.48], [0.16, 0], [0.30, 0], [0.10, 0.72], [0.13, 1.02], [0.44, 1.34], [0.36, 1.42], [0.08, 1.16], [-0.08, 1.16], [-0.36, 1.42], [-0.44, 1.34], [-0.13, 1.02]];   // arms thrown up, legs apart: one outline
-  const N = 20, im = new THREE.InstancedMesh(new THREE.ShapeGeometry([shp(bodyPts), shp(headPts)]), new THREE.MeshBasicMaterial({ color: '#ffb02e', side: THREE.DoubleSide }), N + 1);
+  const N = RUN_N, im = new THREE.InstancedMesh(new THREE.ShapeGeometry([shp(bodyPts), shp(headPts)]), new THREE.MeshBasicMaterial({ color: '#ffb02e', side: THREE.DoubleSide }), N + 1);
   im.frustumCulled = false; im.visible = false; im.castShadow = false; im.receiveShadow = false; H.scene.add(im);
-  const rr = P2.rng(4201), ru = (a, b) => a + rr() * (b - a), walkers = [];
-  for (let i = 0; i < N; i++) {
-    const a1 = ru(8, 14), a2 = ru(2, 5), cx = ru(-(RUN_B.x1 - a1 - a2), RUN_B.x1 - a1 - a2), v = ru(2.8, 4.6), b1 = ru(1.5, 3.3), b2 = ru(0.4, 1.2);   // |x - cx| <= a1 + a2 and |z - 13.1| <= b1 + b2 <= 4.5 by construction: they can never leave the box
-    walkers.push({ cx, a1, a2, w1: v / a1, w2: ru(0.7, 1.3), p1: ru(0, 6.3), p2: ru(0, 6.3), b1, b2, v1: ru(0.35, 0.7), v2: ru(0.8, 1.4), q1: ru(0, 6.3), q2: ru(0, 6.3), ph: ru(0, 6.3), s: ru(0.88, 1.0) });
-  }
-  anim.runners = { im, walkers, N };
+  anim.runners = { im, N, ag: [], obs: null, mon: null, monT: -9, acc: 0, started: false, ph: Array.from({ length: N }, (_, i) => (i * 2.399) % 6.283), sc: Array.from({ length: N }, (_, i) => 0.88 + 0.12 * ((i * 0.618) % 1)) };
 }
+const _ro = [0, 0, 0];
+const runnerNear = (R, x, z) => { let m = 1e9; for (const o of R.obs) { polyNear(o.poly, x, z, _ro); if (_ro[0] < m) m = _ro[0]; } if (R.mon) { polyNear(R.mon, x, z, _ro); if (_ro[0] < m) m = _ro[0]; } return m; };
+const runnerSolids = (R) => { const L = R.obs.slice(); if (R.mon) L.push({ poly: R.mon }); if (R.truckPoly) L.push({ poly: R.truckPoly }); return L; };
+const runnerFree = (R, x, z, margin) => { for (const o of runnerSolids(R)) { polyNear(o.poly, x, z, _ro); if (_ro[0] < margin) return false; } return true; };
+const runnerGoal = (R, a) => {   // a random free point to run to (at least 10 away) with a clear straight line to it, so nobody is sent into a dead-end slot between two walls
+  let fb = null;
+  for (let k = 0; k < 40; k++) {
+    const inV = a.rng() < RUN_P, gx = inV ? RUN_VIEW.x0 + a.rng() * (RUN_VIEW.x1 - RUN_VIEW.x0) : RUN_B.x0 + 1 + a.rng() * (RUN_B.x1 - RUN_B.x0 - 2), gz = inV ? RUN_VIEW.z0 + a.rng() * (RUN_VIEW.z1 - RUN_VIEW.z0) : RUN_B.z0 + 1 + a.rng() * (RUN_B.z1 - RUN_B.z0 - 2), L = Math.hypot(gx - a.x, gz - a.z);
+    if (L < 10 || !runnerFree(R, gx, gz, RUN_M + 1.5)) continue;
+    if (!fb) fb = [gx, gz];
+    let clear = true; for (let d = 1.5; d < L && clear; d += 1.5) clear = runnerFree(R, a.x + (gx - a.x) * d / L, a.z + (gz - a.z) * d / L, RUN_M * 0.9);
+    if (clear) { a.gx = gx; a.gz = gz; return; }
+  }
+  if (fb) { a.gx = fb[0]; a.gz = fb[1]; }
+};
+const runnerInit = (R) => {
+  R.ag = []; const rr = P2.rng(4201);
+  for (let i = 0; i < R.N; i++) {
+    const a = { rng: P2.rng(4300 + i), x: 0, z: 0, hx: 1, hz: 0, v: 3.0 + 1.8 * ((i * 0.37) % 1), gx: 0, gz: 0, px: 0, pz: 0, pt: 0, vx: 0 };
+    for (let k = 0; k < 60; k++) { const inV = rr() < RUN_P; a.x = inV ? RUN_VIEW.x0 + rr() * (RUN_VIEW.x1 - RUN_VIEW.x0) : RUN_B.x0 + 2 + rr() * (RUN_B.x1 - RUN_B.x0 - 4); a.z = inV ? RUN_VIEW.z0 + rr() * (RUN_VIEW.z1 - RUN_VIEW.z0) : RUN_B.z0 + 2 + rr() * (RUN_B.z1 - RUN_B.z0 - 4); if (runnerFree(R, a.x, a.z, RUN_M + 0.5)) break; }
+    const ang = rr() * 6.283; a.hx = Math.cos(ang); a.hz = Math.sin(ang); a.px = a.x; a.pz = a.z; runnerGoal(R, a); R.ag.push(a);
+  }
+  R.acc = 0; R.t = 0;
+};
+const runnerStep = (R, dt) => {   // one fixed sim step: steer toward the goal, bend away from solids (and slide along them), then hard-project out of the keep-out margin
+  const solids = runnerSolids(R);
+  for (const a of R.ag) {
+    let dx = a.gx - a.x, dz = a.gz - a.z; const dl = Math.hypot(dx, dz); if (dl < 1.2) { runnerGoal(R, a); dx = a.gx - a.x; dz = a.gz - a.z; }
+    const dn = Math.hypot(dx, dz) || 1; dx /= dn; dz /= dn;
+    let sx = 0, sz = 0;
+    for (const o of solids) {
+      polyNear(o.poly, a.x, a.z, _ro); const dd = _ro[0] - RUN_M; if (dd >= RUN_INF) continue;
+      const w = (1 - Math.max(dd, 0) / RUN_INF) ** 2; let tx = -_ro[2], tz = _ro[1]; if (tx * dx + tz * dz < 0) { tx = -tx; tz = -tz; }
+      sx += (_ro[1] + 1.4 * tx) * w; sz += (_ro[2] + 1.4 * tz) * w;
+    }
+    let ux = dx + 2.2 * sx, uz = dz + 2.2 * sz; const ul = Math.hypot(ux, uz) || 1; ux /= ul; uz /= ul;
+    let da = Math.atan2(uz, ux) - Math.atan2(a.hz, a.hx); da = Math.atan2(Math.sin(da), Math.cos(da));
+    const turn = Math.max(-6 * dt, Math.min(6 * dt, da)), ca = Math.cos(turn), sa = Math.sin(turn); let nhx = a.hx * ca - a.hz * sa, nhz = a.hx * sa + a.hz * ca; const nl = Math.hypot(nhx, nhz) || 1; a.hx = nhx / nl; a.hz = nhz / nl;
+    a.x += a.hx * a.v * dt; a.z += a.hz * a.v * dt;
+    for (let it = 0; it < 3; it++) for (const o of solids) { polyNear(o.poly, a.x, a.z, _ro); if (_ro[0] < RUN_M) { const k = Math.min(RUN_M - _ro[0], 0.1); a.x += _ro[1] * k; a.z += _ro[2] * k; } }   // pushed out at most 6 units/s, so a solid that suddenly moves (the monster) shoves them smoothly, never teleports them
+    a.x = Math.max(RUN_B.x0 + 0.4, Math.min(RUN_B.x1 - 0.4, a.x)); a.z = Math.max(RUN_B.z0 + 0.4, Math.min(RUN_B.z1 - 0.4, a.z));   // 0.4 in from the edge: the rendered weave (+-0.28) stays inside too
+    a.pt += dt; if (a.pt > 1.4) { if (Math.hypot(a.x - a.px, a.z - a.pz) < 1.5) { runnerGoal(R, a); a.hx = -a.hx * 0.3 + dx * 0.7; a.hz = -a.hz * 0.3 + dz * 0.7; } a.px = a.x; a.pz = a.z; a.pt = 0; }   // not getting anywhere (a pocket between solids): pick a new goal
+  }
+  R.t += dt;
+};
 const _rm = new THREE.Matrix4(), _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _rv = new THREE.Vector3(), _rsc = new THREE.Vector3(), _rY = new THREE.Vector3(0, 1, 0), _rZ = new THREE.Vector3(0, 0, 1);
 // the jumper: every ~7 s one of three tall towers (front faces: burning tower (-24,-18), right tower (36,-4), left tower (-36,-6)) drops a figure from a window
 const JUMP_B = [{ x: -24, z: -18, h: 15, yaw: 0.2 }, { x: 36, z: -4, h: 14.56, yaw: 0 }, { x: -36, z: -6, h: 13.44, yaw: 0 }];
@@ -902,16 +976,26 @@ if (!flags.TEST) {
         sl.g.position.copy(_hS); sl.g.quaternion.setFromUnitVectors(_hX, _hD); sl.g.scale.set(dist / sl.L, 1, 1);
       }
     });
-    // round 10: the runners (20, always inside RUN_B) and the jumper (instance 20). Time = smokeClock, so a fold restarts them; hidden when the world is folded.
+    // round 10: the runners (20, roaming the whole ground, steering round solids - see RUN_B / runnerStep) and the jumper (instance 20). Time = smokeClock, so a fold restarts them; hidden when folded.
     if (anim.runners) {
-      const R = anim.runners, on = fx && smokeClock > 1.0; R.im.visible = on;
+      const R = anim.runners;
+      if (standing && smokeClock > 0.8 && !R.obs) {   // footprints of every solid, from the real meshes of the fully standing city (0.8 s after it stood, so no hinge is still opening)
+        R.obs = [...(anim.obst || []), ...(anim.tanks || []), ...(anim.ruins || [])].map((h) => ({ poly: worldHull(h.group) }));
+      }
+      const on = fx && smokeClock > 1.0 && !!R.obs; R.im.visible = on;
+      if (!on) R.started = false;
       if (on) {
+        if (R.obs && anim.monsterH && smokeClock - R.monT > 0.2 || !R.mon) { R.mon = worldHull(anim.monsterH.group, 14, [anim.beam, anim.roar, ...(anim.rings || [])]); R.monT = smokeClock; }
+        const TRg = anim.truck && anim.truck.h.group; R.truckPoly = null;
+        if (TRg && TRg.visible) { const c = Math.cos(TRg.rotation.y), sn = Math.sin(TRg.rotation.y); R.truckPoly = [[-1.4, -3.45], [1.4, -3.45], [1.4, 3.25], [-1.4, 3.25]].map(([lx, lz]) => [TRg.position.x + lx * c + lz * sn, TRg.position.z - lx * sn + lz * c]); R.truckPoly = hull2(R.truckPoly); }
+        if (!R.started) { runnerInit(R); R.started = true; }
+        R.acc += Math.min(dt, 0.25); while (R.acc >= 1 / 60) { runnerStep(R, 1 / 60); R.acc -= 1 / 60; }
         const grow = sstep(1.0, 1.7, smokeClock), t = smokeClock, cam = H.camera.position;
         const put = (i, x, y, z, roll, sc) => { _rq.setFromAxisAngle(_rY, Math.atan2(cam.x - x, cam.z - z)); _rq2.setFromAxisAngle(_rZ, roll); _rq.multiply(_rq2); _rv.set(x, y, z); _rsc.setScalar(Math.max(0.0001, sc)); R.im.setMatrixAt(i, _rm.compose(_rv, _rq, _rsc)); };
-        const px = (w, tt2) => w.cx + w.a1 * Math.sin(w.w1 * tt2 + w.p1) + w.a2 * Math.sin(w.w2 * tt2 + w.p2);
-        R.walkers.forEach((w, i) => {
-          const x = px(w, t), vx = (x - px(w, t - 0.1)) / 0.1, z = 13.1 + w.b1 * Math.sin(w.v1 * t + w.q1) + w.b2 * Math.sin(w.v2 * t + w.q2);
-          put(i, x, Math.abs(Math.sin(t * 7 + w.ph)) * 0.10, z, 0.30 * Math.sin(t * 9 + w.ph) + 0.18 * Math.max(-1, Math.min(1, vx / 4)), w.s * grow);   // the left-right wobble of a panicked run + a forward lean + hops
+        R.ag.forEach((a, i) => {
+          const wv = 0.28 * Math.sin(t * 6 + R.ph[i]);   // sideways weave across the heading (rendered only; the keep-out margin is far bigger than its 0.28)
+          a.rx = a.x - a.hz * wv; a.rz = a.z + a.hx * wv;
+          put(i, a.rx, Math.abs(Math.sin(t * 7 + R.ph[i])) * 0.10, a.rz, 0.30 * Math.sin(t * 9 + R.ph[i]) + 0.18 * Math.max(-1, Math.min(1, a.hx)), R.sc[i] * grow);   // the left-right wobble of a panicked run + a forward lean + hops
         });
         // jumper: the k-th fall starts at 4.2 + 7k (+-0.3 s), from a random one of the three towers, a random spot on its front face at a random window height
         const jt = t - 4.2, k = Math.floor(jt / 7), lt = jt - 7 * k - 0.3 * (jhash(k, 1) - 0.5) * 2 - 0.3;
