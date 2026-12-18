@@ -173,16 +173,28 @@ const monster = new THREE.Group();
   // fire breath: crossed flame cards in front of the mouth, grown/flickered by the step hook
   {
     const beamPts = (len, wid) => [[0, -wid * 0.28], [len * 0.62, -wid * 0.62], [len * 0.97, -wid], [len, 0], [len * 0.97, wid], [len * 0.62, wid * 0.62], [0, wid * 0.28]];
-    const beamCard = (len, wid, col, seed) => P3.makeCard(beamPts(len, wid), { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.3, blurPx: 4 }); } });
+    // curled paper-ribbon tongue outline (MAX round 4, from the reference images): the centre line sways in an S,
+    // the width swells then tapers, and the edges are notched like torn flame tongues - still ONE flat card
+    const tonguePts = (len, wid, seed, bend) => {
+      const r = P2.rng(seed), n = 9, up = [], dn = [];
+      const cl = (u) => bend * u * Math.sin(u * Math.PI * 1.5 + seed * 0.37);
+      const hw = (u) => wid * (0.3 + 0.7 * Math.sin(Math.min(1, u * 1.05) * Math.PI * 0.62)) * (1 - 0.85 * u ** 4);
+      for (let i = 0; i <= n; i++) {
+        const u = i / n; up.push([len * u * 0.985, cl(u) + hw(u) * (0.8 + 0.4 * r())]); dn.push([len * u * 0.985, cl(u) - hw(u) * (0.8 + 0.4 * r())]);
+        if (i < n) { const um = (i + 0.5) / n; up.push([len * um, cl(um) + hw(um) * (0.5 + 0.2 * r())]); dn.push([len * um, cl(um) - hw(um) * (0.5 + 0.2 * r())]); }
+      }
+      return [...up, [len, cl(1) + 0.3 * bend], ...dn.reverse()];
+    };
+    const beamCard = (len, wid, col, seed, pts) => P3.makeCard(pts || beamPts(len, wid), { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.3, blurPx: 4 }); } });
     const beam = new THREE.Group();
     anim.beamParts = [];
     // three-stage breath (MAX, 2026-12-18, from the reviewers' note: the old beam read as a laser) -
     // a steady bright CORE, two ROLLING layers pulsing out of phase around it, and a ground-spread disc
     // where it lands (built with the monster below, at scene level)
-    for (const [len, wid, col, sd, kind] of [[23, 2.6, '#e8641e', 401, 'roll'], [19, 1.9, '#f59a23', 403, 'roll2'], [14, 1.2, '#ffe9a8', 405, 'core']]) {
-      const pair = new THREE.Group();
-      const a = beamCard(len, wid, col, sd); a.rotation.y = -Math.PI / 2; pair.add(a);
-      const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1); b.rotation.y = -Math.PI / 2; wrap.add(b); pair.add(wrap);
+    for (const [len, wid, col, sd, kind, bend] of [[23, 2.6, '#e8641e', 401, 'roll', 1.3], [19, 1.9, '#f59a23', 403, 'roll2', -1.1], [21, 1.6, '#ff8a2a', 407, 'tongue', 1.7], [16.5, 1.3, '#ffcf5a', 415, 'tongue2', -1.5], [14, 1.2, '#ffe9a8', 405, 'core', 0]]) {
+      const pair = new THREE.Group(), tp = kind === 'core' ? null : tonguePts(len, wid, sd, bend), tq = kind === 'core' ? null : tonguePts(len, wid, sd + 1, bend);
+      const a = beamCard(len, wid, col, sd, tp); a.rotation.y = -Math.PI / 2; pair.add(a);
+      const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1, tq); b.rotation.y = -Math.PI / 2; wrap.add(b); pair.add(wrap);
       beam.add(pair); anim.beamParts.push({ g: pair, kind });
     }
     beam.position.set(0, 0.9, 2.6); beam.visible = false; headNode.add(beam); anim.beam = beam;
@@ -252,8 +264,10 @@ place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
 H.spots.kaiju = [0, -3, 10, 36];
 // breath ground-spread: two flat flame discs where the beam lands, scaled by the driver during the breath
 {
-  const disc = (r, col, seed) => { const pts = []; for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, rr = r * (0.82 + (seed % 5) * 0.05 + ((i * 37 + seed) % 4) * 0.04); pts.push([Math.cos(a) * rr, Math.sin(a) * rr * 0.78]); } const m = P3.makeCard(pts, { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.4, blurPx: 5 }); } }); m.rotation.x = -Math.PI / 2; m.position.set(9.5, 0.07, 10.4); m.visible = false; H.scene.add(m); return m; };
-  anim.spread = [disc(6.0, '#e8641e', 409), disc(3.6, '#f59a23', 411)];
+  // radial flame-tongue discs (MAX round 4: the landing flames spread into one wide burning field): spiky outline
+  // so each disc reads as many tongues fanning out; three layers, widest and darkest at the bottom
+  const disc = (r, col, seed, y) => { const pts = []; const n = 36; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, tongue = i % 2 ? 0.74 + 0.06 * ((i * 7 + seed) % 3) : 0.95 + 0.12 * ((i * 5 + seed) % 4) * 0.5, rr = r * tongue; pts.push([Math.cos(a) * rr, Math.sin(a) * rr * 0.78]); } const m = P3.makeCard(pts, { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.4, blurPx: 5 }); } }); m.rotation.x = -Math.PI / 2; m.position.set(9.5, y, 10.4); m.visible = false; H.scene.add(m); return m; };
+  anim.spread = [disc(10.5, '#b8441a', 413, 0.06), disc(8.0, '#e8641e', 409, 0.08), disc(5.0, '#f59a23', 411, 0.10)];
 }
 
 // ---------- towers ----------
@@ -493,16 +507,30 @@ anim.searchlights = [];
 }
 H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, flame orange and searchlight cold white may shine
 
-// ---------- foreground wreckage: SINGLE jagged silhouette cards, two per side ----------
-// (MAX, 2026-12-18 correction: the jagged collapsed-tower silhouette shape stays, but each piece is ONE
-//  flat card - no crossed pairs, no boxes. Two per side, staggered in depth and height.)
+// ---------- foreground wreckage: layered single-card silhouettes, flat on the popup hinge ----------
+// (MAX round 4, reference images: many layers of broken buildings and debris - but every piece is still ONE
+//  flat card on a popup hinge, so the whole foreground folds perfectly flat. Back layer = tallest and
+//  lightest (reads as farther), then the two big jagged towers, then low collapsed slabs in front.)
 {
-  const silPaint = (P) => { P.fill('#151920'); P.marks('speckle', { color: 'rgba(6,8,10,0.5)', alpha: 0.4, size: 0.07 }); P.innerShade('#05070a', { alpha: 0.6, blurPx: 8 }); };
-  const skyline = (w, h, seed) => { const r = P2.rng(seed); const pts = [[-w / 2, 0]]; const peaks = 6; for (let i = 0; i <= peaks; i++) { const px = -w / 2 + w * i / peaks; pts.push([px, h * (0.45 + r() * 0.55) * (i === 0 || i === peaks ? 0.72 : 1)]); if (i < peaks) pts.push([px + w / peaks * 0.5, h * (0.3 + r() * 0.3)]); } pts.push([w / 2, 0]); return pts; };
-  // [frame-x anchor, depth offset, width, height, seed, yaw] - outer card taller, inner card lower and a step back
-  for (const [sx, dz, w, h, seed, yaw] of [[-0.85, 0.3, 28, 17, 501, 0.3], [-0.45, 1.8, 20, 12, 511, 0.15], [0.87, 0.6, 25, 15, 521, -0.28], [0.48, 2.4, 18, 10.5, 531, -0.12]]) {
+  const silPaint = (col, win) => (P) => {
+    P.fill(col); P.marks('speckle', { color: 'rgba(6,8,10,0.5)', alpha: 0.4, size: 0.07 });
+    if (win) P.draw(() => { const { box, g } = P; const r = P2.rng(win); g.fillStyle = 'rgba(90,120,160,0.17)';   // broken window grid + a few torn-out bays
+      const cols = 7, rows = 9; for (let cx = 0; cx < cols; cx++) for (let ry = 0; ry < rows; ry++) { if (r() < 0.38) continue; g.fillRect(box.x0 + box.w * (0.06 + cx * 0.135), box.y1 - box.h * (0.12 + ry * 0.095), box.w * 0.06, box.h * 0.045); }
+      g.strokeStyle = 'rgba(2,3,5,0.55)'; g.lineWidth = 2; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(box.x0 + box.w * r(), box.y0 + box.h * (0.25 + 0.3 * r())); g.lineTo(box.x0 + box.w * r(), box.y1); g.stroke(); } });
+    P.innerShade('#05070a', { alpha: 0.6, blurPx: 8 });
+  };
+  const skyline = (w, h, seed, peaks = 6) => { const r = P2.rng(seed); const pts = [[-w / 2, 0]]; for (let i = 0; i <= peaks; i++) { const px = -w / 2 + w * i / peaks; pts.push([px, h * (0.45 + r() * 0.55) * (i === 0 || i === peaks ? 0.72 : 1)]); if (i < peaks) pts.push([px + w / peaks * 0.5, h * (0.3 + r() * 0.3)]); } pts.push([w / 2, 0]); return pts; };
+  // a collapsed slab: leaning wedge with a stepped, broken top edge
+  const slab = (w, h, seed) => { const r = P2.rng(seed); return [[-w / 2, 0], [-w / 2 + w * 0.05, h * 0.5], [-w * 0.3, h * (0.7 + 0.3 * r())], [-w * 0.12, h * 0.55], [w * 0.05, h * (0.85 + 0.15 * r())], [w * 0.22, h * 0.45], [w * 0.4, h * (0.6 + 0.2 * r())], [w / 2, 0]]; };
+  // [frame-x anchor, depth offset, width, height, seed, yaw, colour, window seed, shape]
+  // (x anchors and depth offsets: back layer farther from the camera, debris nearest)
+  for (const [sx, dz, w, h, seed, yaw, col, win, shape] of [
+    [-0.97, -1.3, 32, 21, 541, 0.38, '#1c2331', 7, 'sky'], [0.97, -0.9, 30, 19, 551, -0.34, '#1c2331', 9, 'sky'],
+    [-0.85, 0.3, 28, 17, 501, 0.3, '#151920', 3, 'sky'], [-0.45, 1.8, 20, 12, 511, 0.15, '#151920', 0, 'sky'],
+    [0.87, 0.6, 25, 15, 521, -0.28, '#151920', 5, 'sky'], [0.48, 2.4, 18, 10.5, 531, -0.12, '#151920', 0, 'sky'],
+    [-0.62, 3.4, 11, 5.5, 561, 0.5, '#10141a', 0, 'slab'], [0.66, 3.7, 10, 5, 571, -0.45, '#10141a', 0, 'slab']]) {
     const p = H.groundAt(sx, -1); if (!p) continue;
-    place(P3.makeCard(skyline(w, h, seed), { ...cardOpts(), seed, paint: silPaint }), h, p.x, p.z + dz, yaw);
+    place(P3.makeCard(shape === 'slab' ? slab(w, h, seed) : skyline(w, h, seed), { ...cardOpts(), seed, paint: silPaint(col, win), pxPerUnit: 26 }), h, p.x, p.z + dz, yaw);
   }
 }
 
@@ -518,6 +546,8 @@ if (!flags.TEST) {
   const breathLight = new THREE.PointLight('#ff7a26', 0, 38, 1.1); breathLight.position.set(8.5, 3.5, 11); H.scene.add(breathLight);
   const chargeLight = new THREE.PointLight('#37b6ff', 0, 34, 1.1); chargeLight.position.set(10, 15, 4); H.scene.add(chargeLight);   // moved to the camera side of the spines (Claude round-2: behind the monster it changed 0.03% of pixels = invisible)
   const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  // CYCLE (MAX round 4): the charge-up now takes 3.0 s (8.95-11.95) so everything after it is shifted by D
+  const D = 1.5, CYC = 17.5;
   let animT = 0;   // animation clock: only advances while the paper world is fully standing
   let smokeClock = 0, standClock = 0;   // entrance-staging clocks (reset whenever the world folds)
   let lastHitT = -9;   // animT of the latest explosion ON the monster: the flinch keys off the event itself (GPT R04), not a fixed time list
@@ -525,7 +555,7 @@ if (!flags.TEST) {
     const openK = H.openness ?? 1, standing = openK > 0.97, fx = openK > 0.5;
     if (standing) animT += dt;
     const tt = animT, live = standing;
-    const cyc = tt % 16;   // the four acts: 0-5 quiet, 5-9 volley, 9-13 roar+breath, 13-16 embers
+    const cyc = tt % CYC;   // the four acts: 0-5 quiet, 5-9 volley, 9-14.5 charge+roar+breath, 14.5-17.5 embers
     // ENTRANCE STAGING (MAX, 2026-12-18): the cast enters in order - buildings finish rising, THEN the
     // flames catch, THEN the smoke climbs, searchlights switch on, and only then do the jets fly in.
     if (openK < 0.5) { smokeClock = 0; standClock = 0; }
@@ -567,35 +597,35 @@ if (!flags.TEST) {
       j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
     }
     for (const s of anim.searchlights || []) { s.g.visible = stageSearch; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
-    for (const gf of anim.groundFires || []) gf.visible = live && cyc > 11.2 && cyc < 15.6;
+    for (const gf of anim.groundFires || []) gf.visible = live && cyc > 11.2 + D && cyc < 15.6 + D;
     anim.flashes.forEach((f, i) => { f.visible = live && cyc > 5 && cyc < 9 && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
     anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7), 1); });
-    const raise = sstep(9.7, 10.6, cyc) - sstep(12.9, 13.9, cyc);
-    const breath = sstep(11.0, 11.35, cyc) * (1 - sstep(12.5, 12.9, cyc));
+    const raise = sstep(9.7 + D, 10.6 + D, cyc) - sstep(12.9 + D, 13.9 + D, cyc);
+    const breath = sstep(11.0 + D, 11.35 + D, cyc) * (1 - sstep(12.5 + D, 12.9 + D, cyc));
     if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
-    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 15.1 - lt * 2.4 * breath; } });   // ring y is in upper-pivot space: 21.3 - 6.2
+    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + D + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 15.1 - lt * 2.4 * breath; } });   // ring y is in upper-pivot space: 21.3 - 6.2
     // CHARGE-UP, physical not luminous (MAX, 2026-12-18: no glow wave - the spines themselves grow):
     // each spine sits retracted in its slit (30% stub) and pokes out in three ratchet steps, tail tip
     // first, neck last (8.95-10.45 s, once the stance below has settled); they stay out through the
     // roar and breath, then retract across the embers, tail first.
     (anim.spines || []).forEach((s) => {
-      const p = Math.min(1, Math.max(0, (cyc - (8.95 + s.ord * 1.0)) / 0.5));
+      const p = Math.min(1, Math.max(0, (cyc - (8.95 + s.ord * 2.4)) / 0.6));   // 3.0 s of growth: 0.6 s per spine, staggered over 2.4 s
       const seg3 = Math.min(1, (Math.floor(p * 3) + sstep(0.1, 0.9, (p * 3) % 1)) / 3);
-      const grown = seg3 * (1 - sstep(13.2 + s.ord * 0.35, 14.8 + s.ord * 0.35, cyc));
-      s.node.scale.set(1, 0.3 + 0.7 * grown, 1);
+      const grown = seg3 * (1 - sstep(13.2 + D + s.ord * 0.35, 14.8 + D + s.ord * 0.35, cyc));
+      s.node.scale.set(1, 0.13 + 0.95 * grown, 1);   // hidden 13% stub -> 108% fully out (MAX: bigger contrast on phones)
     });
     // crouch WITHOUT sinking (GPT R04 + R04-2): the old whole-body -0.5 drop pushed the feet through
     // the ground, and even a ground-origin pitch would dip the toe end of the foot blocks. So the
     // pitch AND the breathing bob act on the upper-body pivot only (anim.upper, hip height); the
     // legs, feet, claws and tail are not children of it and stay exactly where they were built.
-    const crouchK = sstep(8.9, 9.7, cyc) * (1 - sstep(10.5, 11.1, cyc));
+    const crouchK = sstep(8.9, 9.7, cyc) * (1 - sstep(10.5 + D, 11.1 + D, cyc));
     // T-REX STANCE (MAX, 2026-12-18): before charging, the monster settles into its firing stance -
     // upper body leans a little further forward and the tail lifts OFF the ground from the butt pivot,
     // counter-swinging while it breathes. Feet never move: the lean is on anim.upper, the tail on its own pivot.
-    const stanceK = sstep(8.2, 9.0, cyc) * (1 - sstep(13.0, 14.0, cyc));
-    if (anim.upper) { anim.upper.rotation.x = 0.05 * breath + 0.085 * crouchK + 0.055 * stanceK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
+    const stanceK = sstep(8.2, 9.0, cyc) * (1 - sstep(13.0 + D, 14.0 + D, cyc));
+    if (anim.upper) { anim.upper.rotation.x = 0.10 * breath + 0.085 * crouchK + 0.055 * stanceK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
     if (anim.tailPivot) { anim.tailPivot.rotation.x = 0.17 * stanceK + 0.05 * breath; anim.tailPivot.rotation.y = 0.06 * Math.sin(tt * 1.7) * breath; for (const ts of anim.tailSegs || []) ts.node.rotation.x = ts.baseRx + 0.04 * ts.i * stanceK; }
     // weight: the monster flinches at each impact and leans into the breath (reviewers: it read as a figurine)
     let flinch = 0; { const d = tt - lastHitT; if (d > 0 && d < 0.4) flinch = (1 - d / 0.4) * Math.sin(d * 42); }
@@ -603,13 +633,14 @@ if (!flags.TEST) {
     const fadeK = sstep(0.5, 0.97, openK);
     breathLight.intensity = breath * 3.4 * fadeK;
     chargeLight.intensity = 0;   // retired with the glow wave (MAX: the charge is the spines growing, not light)
-    if (anim.beam) { const on = live && cyc > 11.0 && cyc < 12.8; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 11.0) / 0.3) * (1 - sstep(12.5, 12.8, cyc));
+    if (anim.beam) { const on = live && cyc > 11.0 + D && cyc < 12.8 + D; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.82 * breath; const grow = Math.min(1, (cyc - 11.0 - D) / 0.3) * (1 - sstep(12.5 + D, 12.8 + D, cyc));
       for (const part of anim.beamParts || []) {   // core steady, rolling layers pulsing out of phase
+        if (part.kind !== 'core') part.g.rotation.z = tt * ({ roll: 4.2, roll2: -5.1, tongue: 3.3, tongue2: -2.7 }[part.kind] || 0);   // the ribbons twist about the jet axis: a curling tongue, not a cone
         if (part.kind === 'core') part.g.scale.set(0.97 + 0.05 * Math.sin(tt * 37), 0.97 + 0.05 * Math.cos(tt * 33), Math.max(0.05, grow));
         else if (part.kind === 'roll') part.g.scale.set(0.92 + 0.16 * Math.sin(tt * 23 + 1), 0.92 + 0.16 * Math.cos(tt * 19), Math.max(0.05, grow));
         else part.g.scale.set(0.94 + 0.13 * Math.sin(tt * 27 + 2.4), 0.94 + 0.13 * Math.cos(tt * 25 + 0.8), Math.max(0.05, grow));
       } } }
-    (anim.spread || []).forEach((d, i) => { const on = live && cyc > 11.05 && cyc < 13.4; d.visible = on; if (on) { const k = sstep(11.05, 11.5, cyc) * (1 - sstep(12.9, 13.4, cyc)); const s = Math.max(0.05, k) * (0.92 + 0.13 * Math.sin(tt * 21 + i * 2.1)); d.scale.set(s, s, s); } });
+    (anim.spread || []).forEach((d, i) => { const on = live && cyc > 11.05 + D && cyc < 13.4 + D; d.visible = on; if (on) { const k = sstep(11.05 + D, 11.5 + D, cyc) * (1 - sstep(12.9 + D, 13.4 + D, cyc)); const s = Math.max(0.05, k) * (0.92 + 0.13 * Math.sin(tt * 21 + i * 2.1)); d.scale.set(s, s, s); } });
   });
   H.onRestart(() => { animT = 0; smokeClock = 0; standClock = 0; lastHitT = -9; for (const m of anim.missiles) { m.cur = -1; m.boomed = false; m.g.visible = false; if (m.boom) m.boom.visible = false; } life.reset(H.target); });   // restart replays EVERYTHING from 0: cycle, entrance staging and projectile state (GPT R03)
 }
