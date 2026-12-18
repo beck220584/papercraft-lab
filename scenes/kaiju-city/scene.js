@@ -619,9 +619,9 @@ H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, 
   // tidy rows), in deep blues; left and right sides only, the middle stays open (round 6 rule).
   const RZ = 20.4;   // round 8 (MAX): NOT on the road - the avenue asphalt is z 9..17 with its sidewalk at 17..17.8, so the ruins now sit on the near verge past the sidewalk (z ~17.9..23)
   for (const [sx, dz, kind, w, h, seed, yaw, col] of [
-    [-1.18, -1.9, 'bld', 17, 17, 541, 0.34, '#2a4170'], [-0.80, 0.4, 'bld', 12, 9, 511, -0.22, '#223562'],
+    [-1.18, 0.6, 'bld', 17, 17, 541, 0.34, '#2a4170'], [-0.80, 0.4, 'bld', 12, 9, 511, -0.22, '#223562'],
     [-1.00, 2.4, 'panel', 8.5, 6.5, 561, 0.62, '#1a2a52'], [-0.82, 1.6, 'beam', 9, 0, 581, 0.05, '#1a2a52'], [-0.86, 3.5, 'chunk', 4.6, 2.4, 601, 0.3, '#131f40'],
-    [1.12, -2.4, 'bld', 15, 16, 551, -0.3, '#2a4170'], [0.80, -0.5, 'bld', 11, 8, 531, 0.2, '#223562'],
+    [1.12, 0.2, 'bld', 15, 16, 551, -0.3, '#2a4170'], [0.80, -0.5, 'bld', 11, 8, 531, 0.2, '#223562'],
     [0.95, 1.3, 'panel', 9, 7, 571, -0.55, '#1a2a52'], [1.06, 3.0, 'beam', 10, 0, 591, -0.35, '#1a2a52'], [0.86, 2.7, 'chunk', 5, 2.6, 611, 0.15, '#131f40']]) {
     const g = kind === 'bld' ? ruinBuilding(w, h, seed) : kind === 'panel' ? panel(w, h, seed) : kind === 'beam' ? beam(w, seed) : chunk(w, h, seed);
     const hh = Math.max(...g.pts.map((q) => q[1]));
@@ -656,7 +656,8 @@ if (!flags.TEST) {
   // ground fires (breath landing x3, sweep trail x3): small dark puffs from moving emitters (marker objects riding each fire; tilted = off), ramped in after the flames
   const gFires = [...anim.groundFires, ...anim.trailFires];
   const gMarks = gFires.map(() => { const o = new THREE.Object3D(); H.scene.add(o); return o; });
-  const groundPuffs = life.puffs({ at: gMarks.map((o) => ({ object: o, offset: [0, 0, 0] })), perEmitter: 2, life: 3.2, rise: 0.55, size: [0.35, 0.8], colors: ['#5a544c', '#6a6258', '#4c4842'] });
+  const gAt = gMarks.map((o) => ({ object: o, offset: [0, 0, 0], ramp: 0 }));   /* round 7d: each emitter carries its OWN smoke ramp (set per frame from that fire's ignition time) */
+  const groundPuffs = life.puffs({ at: gAt, perEmitter: 2, life: 3.2, rise: 0.55, size: [0.35, 0.8], colors: ['#5a544c', '#6a6258', '#4c4842'] });
   life.cloudShadows({ count: 3 });
   life.reset(H.target);
   const lifeGroup = H.scene.getObjectByName('life');
@@ -695,7 +696,10 @@ if (!flags.TEST) {
     if (smokePuffs) smokePuffs.ramp = smokeK;
     if (sidePuffs) sidePuffs.ramp = smokeK;
     if (targetPuffs) targetPuffs.ramp = smokeK;
-    if (groundPuffs) { groundPuffs.ramp = sstep(0.4, 2.4, cyc - (11.2 + D)); gFires.forEach((f, i) => { gMarks[i].position.set(f.position.x, 1.3, f.position.z); gMarks[i].rotation.x = f.visible && live ? 0 : Math.PI; }); }
+    if (groundPuffs) { gFires.forEach((f, i) => {
+      gMarks[i].position.set(f.position.x, 1.3, f.position.z); gMarks[i].rotation.x = f.visible && live ? 0 : Math.PI;
+      const ign = i < anim.groundFires.length ? 11.2 + D : f.userData.t0;   /* breath-landing fires ignite with the fire window; sweep-trail fires at their own drop time t0 (-1 = not dropped yet) */
+      gAt[i].ramp = ign < 0 ? 0 : sstep(0.4, 2.4, cyc - ign); }); }
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     if (live && stageSmoke) life.update(dt, H.target);
     (anim.clouds || []).forEach((c) => { const L = CLOUD_L[c.userData.base[1]]; c.visible = fx; c.position.x = (((c.userData.base[0] + L.v * tt + L.wrap) % (2 * L.wrap)) + 2 * L.wrap) % (2 * L.wrap) - L.wrap; });
@@ -737,7 +741,9 @@ if (!flags.TEST) {
       }
       TR.splash.forEach((m, i) => { m.visible = sprayK > 0.01; if (!m.visible) return; m.position.set(tg[0] + (i - 1) * 0.7, tg[1] - 0.3 + i * 0.35, tg[2] + 0.5); m.scale.setScalar((1.5 + 0.5 * Math.sin(smokeClock * 9 + i * 2.1)) * sprayK); m.quaternion.copy(H.camera.quaternion); });
       sf.node.scale.setScalar(Math.max(0.02, fireK));
+      sf.node.visible = fireK > 0.02;   // R8-01 (GPT): out means OUT - no 2% ember card left showing during the pause
       trkMark.rotation.x = fireK > 0.05 ? 0 : Math.PI;   // the target's smoke stops while its fire is out
+      if (cc >= 0) targetPuffs.ramp = fireK <= 0.02 ? 0 : cc >= 9.5 ? sstep(9.9, 12.3, cc) : smokeK;   // R8-01: after a reignition the smoke re-grows on its own clock (0.4 s delay, ~2.4 s ramp), not the long-finished global smokeK
     }
     for (const m of anim.missiles) {
       if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.cur = -1; continue; }
