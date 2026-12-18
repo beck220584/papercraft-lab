@@ -231,6 +231,15 @@ const monster = new THREE.Group();
   const tailPivot = new THREE.Group(); tailPivot.position.set(0, 3.4, -3.2); monster.add(tailPivot); groundKids.add(tailPivot);
   for (const n of tailNodes) tailPivot.attach(n);
   anim.tailPivot = tailPivot; anim.tailSegs = tailSegRecs;
+  // HEAD SPINES (MAX round 5): three more spines on the crown of the head, children of the head so they nod and sweep with it.
+  // Same logic as the body: a dark slit card on the head top, the spine retracted in it, growing last (lowest key = after the neck).
+  for (const [hz, hw, hh] of [[-1.7, 1.5, 2.7], [-0.4, 1.4, 2.3], [0.9, 1.2, 1.8]]) {
+    const hm = P3.makeCard([[-hw / 2, 0], [hw / 2, 0], [hw * 0.08, hh], [-hw * 0.22, hh * 0.72]], { ...cardOpts(), seed: 79 + Math.round(hz * 10), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 });
+    hm.position.set(0, 3.4, hz); hm.rotation.y = Math.PI / 2; hm.rotation.z = 0.12 - hz * 0.04; headNode.add(hm);
+    const pts = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push([Math.cos(a) * hw * 0.53, Math.sin(a) * hw * 0.14]); }
+    const hs = P3.makeCard(pts, { ...cardOpts(), seed: 66 + Math.round(hz * 7), paint: slotPaint }); hs.rotation.order = 'YXZ'; hs.rotation.y = Math.PI / 2; hs.rotation.x = -Math.PI / 2; hs.position.set(0, 3.45, hz); headNode.add(hs);
+    anim.spines.push({ node: hm, key: -1 - hz * 0.1 });
+  }
   anim.spines.sort((a, b) => b.key - a.key); anim.spines.forEach((s, i) => { s.ord = anim.spines.length > 1 ? i / (anim.spines.length - 1) : 0; });   // ord 0 = tail tip, 1 = neck: the charge-up wave order
   // ROAAAR!! burst riding above the head
   const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
@@ -339,10 +348,13 @@ place(onRoof(flameCluster(0.7, 950), 12.3), 15.3, -13, -24, 0.8); H.lamp(-13, 13
 anim.groundFires = [];
 for (const [gx, gz, gs] of [[9, 9.5, 0.95], [13, 10.8, 0.8], [6.5, 12.6, 0.7]]) {
   const node = flameCluster(gs, 970 + gx);
-  node.visible = false;
-  place(node, 3.4 * gs, gx, gz, gx);
+  node.visible = false; node.userData.off = [gx - 9.5, gz - 10.4];   // round 5: the ground fires FOLLOW the breath's landing point (scene-level, only ever visible while the world stands)
+  node.position.set(gx, 0.05, gz); node.rotation.y = gx; H.scene.add(node);
   anim.groundFires.push(node);
 }
+// burn trail: a few more small fire clusters dropped along the sweep path as the breath moves, so the burning area spreads
+anim.trailFires = [];
+for (let k = 0; k < 3; k++) { const node = flameCluster(0.62, 990 + k * 7); anim.flameVis.pop(); node.visible = false; node.rotation.y = k * 1.7; node.userData.t0 = -1; H.scene.add(node); anim.trailFires.push(node); }
 
 // ---------- tanks, cars, people ----------
 const olivePaint = (P) => { P.fill(C.olive); P.marks('stripe', { color: P2.rgba(C.oliveDark, 0.6), alpha: 0.4, size: 0.09 }); P.innerShade('#232a12', { alpha: 0.4, blurPx: 4 }); };
@@ -507,37 +519,57 @@ anim.searchlights = [];
 }
 H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, flame orange and searchlight cold white may shine
 
-// ---------- foreground wreckage: layered single-card silhouettes, flat on the popup hinge ----------
-// (MAX round 4, reference images: many layers of broken buildings and debris - but every piece is still ONE
-//  flat card on a popup hinge, so the whole foreground folds perfectly flat. Back layer = tallest and
-//  lightest (reads as farther), then the two big jagged towers, then low collapsed slabs in front.)
+// ---------- foreground wreckage: collapsed buildings, each ONE flat card on a popup hinge ----------
+// (MAX round 5: the zig-zag skyline read as mountains. These are read as broken buildings: flat-topped floor
+//  stubs at different heights, a collapsed bay, bitten notches, real window holes, leaning wall panels, a fallen
+//  beam and chunky rubble. Still single flat cards - the whole foreground folds perfectly flat.)
 {
-  const silPaint = (col, win) => (P) => {
+  const ruinPaint = (col) => (P) => {
     P.fill(col); P.marks('speckle', { color: 'rgba(6,8,10,0.5)', alpha: 0.4, size: 0.07 });
-    if (win) P.draw(() => { const { box, g } = P; const r = P2.rng(win); g.fillStyle = 'rgba(90,120,160,0.17)';   // broken window grid + a few torn-out bays
-      const cols = 7, rows = 9; for (let cx = 0; cx < cols; cx++) for (let ry = 0; ry < rows; ry++) { if (r() < 0.38) continue; g.fillRect(box.x0 + box.w * (0.06 + cx * 0.135), box.y1 - box.h * (0.12 + ry * 0.095), box.w * 0.06, box.h * 0.045); }
-      g.strokeStyle = 'rgba(2,3,5,0.55)'; g.lineWidth = 2; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(box.x0 + box.w * r(), box.y0 + box.h * (0.25 + 0.3 * r())); g.lineTo(box.x0 + box.w * r(), box.y1); g.stroke(); } });
-    P.innerShade('#05070a', { alpha: 0.6, blurPx: 8 });
+    P.draw(() => { const { box, g } = P; g.strokeStyle = 'rgba(150,170,200,0.28)'; g.lineWidth = 2; for (let k = 1; k < 9; k++) { const y = box.y1 - box.h * k * 0.115; g.beginPath(); g.moveTo(box.x0, y); g.lineTo(box.x1, y); g.stroke(); } });   // floor slabs
+    P.innerShade('#05070a', { alpha: 0.55, blurPx: 7 });
   };
-  const skyline = (w, h, seed, peaks = 6) => { const r = P2.rng(seed); const pts = [[-w / 2, 0]]; for (let i = 0; i <= peaks; i++) { const px = -w / 2 + w * i / peaks; pts.push([px, h * (0.45 + r() * 0.55) * (i === 0 || i === peaks ? 0.72 : 1)]); if (i < peaks) pts.push([px + w / peaks * 0.5, h * (0.3 + r() * 0.3)]); } pts.push([w / 2, 0]); return pts; };
-  // a collapsed slab: leaning wedge with a stepped, broken top edge
-  const slab = (w, h, seed) => { const r = P2.rng(seed); return [[-w / 2, 0], [-w / 2 + w * 0.05, h * 0.5], [-w * 0.3, h * (0.7 + 0.3 * r())], [-w * 0.12, h * 0.55], [w * 0.05, h * (0.85 + 0.15 * r())], [w * 0.22, h * 0.45], [w * 0.4, h * (0.6 + 0.2 * r())], [w / 2, 0]]; };
-  // [frame-x anchor, depth offset, width, height, seed, yaw, colour, window seed, shape]
-  // (x anchors and depth offsets: back layer farther from the camera, debris nearest)
-  for (const [sx, dz, w, h, seed, yaw, col, win, shape] of [
-    [-0.97, -1.3, 32, 21, 541, 0.38, '#1c2331', 7, 'sky'], [0.97, -0.9, 30, 19, 551, -0.34, '#1c2331', 9, 'sky'],
-    [-0.85, 0.3, 28, 17, 501, 0.3, '#151920', 3, 'sky'], [-0.45, 1.8, 20, 12, 511, 0.15, '#151920', 0, 'sky'],
-    [0.87, 0.6, 25, 15, 521, -0.28, '#151920', 5, 'sky'], [0.48, 2.4, 18, 10.5, 531, -0.12, '#151920', 0, 'sky'],
-    [-0.62, 3.4, 11, 5.5, 561, 0.5, '#10141a', 0, 'slab'], [0.66, 3.7, 10, 5, 571, -0.45, '#10141a', 0, 'slab']]) {
+  const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  const ruinBuilding = (w, h, seed) => {
+    const r = P2.rng(seed), bays = 5, ws = [], tops = []; let tot = 0;
+    for (let i = 0; i < bays; i++) { ws.push(0.7 + r()); tot += ws[i]; tops.push(h * (i === 0 ? 0.85 + 0.15 * r() : 0.35 + 0.6 * r())); }
+    tops[1 + Math.floor(r() * (bays - 2))] = h * 0.17;   // one bay has collapsed to the first floor
+    const pts = [[-w / 2, 0]], holes = []; let x = -w / 2;
+    for (let i = 0; i < bays; i++) {
+      const bw = ws[i] / tot * w, tl = (r() - 0.5) * 0.1 * bw;
+      pts.push([x, tops[i] + tl]);
+      if (tops[i] > h * 0.5 && i < bays - 1 && r() < 0.7) { const a = x + bw * 0.28, b = x + bw * 0.62, d = h * (0.14 + 0.1 * r()); pts.push([a, tops[i]], [a + bw * 0.04, tops[i] - d], [b, tops[i] - d * 0.8], [b + bw * 0.03, tops[i] - 0.02]); }   // a bite out of the roof line
+      pts.push([x + bw, tops[i] - tl]);
+      if (tops[i] > h * 0.4 && i < bays - 1) { const cols = bw > w * 0.22 ? 2 : 1, ww = bw * 0.55 / cols, wh = h * 0.075;
+        for (let row = 0; row < 8; row++) { const y = h * (0.1 + row * 0.115); if (y + wh > tops[i] - h * 0.08) break; for (let c = 0; c < cols; c++) { if (r() < 0.3) continue; holes.push(rect(x + bw * 0.22 + c * (ww + bw * 0.04), y, ww * 0.9, wh)); } } }
+      x += bw;
+    }
+    const a = tops[bays - 1] * 0.62, nd = ws[bays - 1] / tot * w * 0.3;   // a bite out of the right wall
+    pts.push([w / 2, a], [w / 2 - nd, a - h * 0.03], [w / 2 - nd * 0.8, a - h * 0.2], [w / 2, a - h * 0.16], [w / 2, 0]);
+    return { pts, holes };
+  };
+  const panel = (w, h, seed) => { const r = P2.rng(seed), sh = w * 0.3; return { pts: [[-w / 2, 0], [w / 2, 0], [w / 2 + sh, h * 0.9], [w * 0.12 + sh, h], [w * 0.0 + sh, h * 0.74], [-w * 0.28 + sh, h * 0.86], [-w / 2 + sh, h * (0.7 + 0.1 * r())]], holes: [rect(-w * 0.22 + sh * 0.35, h * 0.22, w * 0.18, h * 0.14), rect(w * 0.1 + sh * 0.35, h * 0.22, w * 0.18, h * 0.14), rect(-w * 0.08 + sh * 0.65, h * 0.55, w * 0.16, h * 0.13)] }; };
+  const beam = (L, seed) => { const r = P2.rng(seed), a = 0.5, c = Math.cos(a), sn = Math.sin(a), t = 0.9; const base = [[0, 0], [L, 0.1], [L + 0.5, t * 0.6], [L - 0.2, t * 1.2], [L * 0.4, t * 1.05], [L * 0.32, t * 1.5], [0.4, t], [-0.3, t * 0.4]]; return { pts: base.map(([x, y]) => [x * c - y * sn, x * sn + y * c]), holes: [] }; };
+  const chunk = (w, h, seed) => { const r = P2.rng(seed); return { pts: [[-w / 2, 0], [w / 2, 0], [w * 0.48, h * 0.55], [w * 0.2, h * (0.8 + 0.2 * r())], [-w * 0.05, h * 0.62], [-w * 0.28, h], [-w / 2, h * 0.45]], holes: [] }; };
+  // [frame-x anchor, depth offset, kind, w, h, seed, yaw, colour]: back layer lightest, rubble nearest the camera
+  for (const [sx, dz, kind, w, h, seed, yaw, col] of [
+    [-0.92, -1.2, 'bld', 26, 18, 541, 0.35, '#3a4558'], [0.93, -0.8, 'bld', 25, 17, 551, -0.32, '#3a4558'],
+    [-0.52, 1.4, 'bld', 18, 12, 511, 0.15, '#2b3447'], [0.5, 1.9, 'bld', 17, 11.5, 531, -0.12, '#2b3447'],
+    [-0.68, 3.4, 'panel', 10, 8, 561, 0.55, '#202838'], [0.68, 3.8, 'panel', 9.5, 7.5, 571, -0.5, '#202838'],
+    [-0.36, 3.0, 'beam', 12, 0, 581, 0.2, '#202838'], [0.36, 3.3, 'beam', 11, 0, 591, -0.25, '#202838'],
+    [-0.96, 3.4, 'chunk', 6, 3, 601, 0.1, '#1a212e'], [0.96, 3.6, 'chunk', 5.6, 2.8, 611, -0.2, '#1a212e']]) {
+    const g = kind === 'bld' ? ruinBuilding(w, h, seed) : kind === 'panel' ? panel(w, h, seed) : kind === 'beam' ? beam(w, seed) : chunk(w, h, seed);
+    const hh = Math.max(...g.pts.map((q) => q[1]));
     const p = H.groundAt(sx, -1); if (!p) continue;
-    place(P3.makeCard(shape === 'slab' ? slab(w, h, seed) : skyline(w, h, seed), { ...cardOpts(), seed, paint: silPaint(col, win), pxPerUnit: 26 }), h, p.x, p.z + dz, yaw);
+    const card = P3.makeCard(g.pts, { ...cardOpts(), seed, paint: ruinPaint(col), pxPerUnit: 26, holes: g.holes });
+    place(card, hh, p.x, p.z + dz, yaw);
   }
 }
 
 // ---------- life: smoke from the burning tower, dust at the feet ----------
 if (!flags.TEST) {
   const life = createLife({ scene: H.scene, camera: H.camera, heroHeight: H.heroHeight, seed: 12, wind: [0.9, 0.25] });
-  life.puffs({ at: [[burnPos[0], burnH + 0.6, burnPos[1]], [8, 18.6, -25]], perEmitter: 5, life: 5.5, rise: 0.55, size: [0.7, 1.6], colors: ['#6a6258', '#7d766a', '#57524a'] });
+  const smokePuffs = life.puffs({ at: [[burnPos[0], burnH + 0.6, burnPos[1]], [8, 18.6, -25]], perEmitter: 5, life: 5.5, rise: 0.55, size: [0.7, 1.6], colors: ['#6a6258', '#7d766a', '#57524a'] });
   life.cloudShadows({ count: 3 });
   life.reset(H.target);
   const lifeGroup = H.scene.getObjectByName('life');
@@ -546,10 +578,12 @@ if (!flags.TEST) {
   const breathLight = new THREE.PointLight('#ff7a26', 0, 38, 1.1); breathLight.position.set(8.5, 3.5, 11); H.scene.add(breathLight);
   const chargeLight = new THREE.PointLight('#37b6ff', 0, 34, 1.1); chargeLight.position.set(10, 15, 4); H.scene.add(chargeLight);   // moved to the camera side of the spines (Claude round-2: behind the monster it changed 0.03% of pixels = invisible)
   const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
-  // CYCLE (MAX round 4): the charge-up now takes 3.0 s (8.95-11.95) so everything after it is shifted by D
-  const D = 1.5, CYC = 17.5;
+  // CYCLE (MAX round 5): one spine starts growing every 0.5 s (tail tip -> neck -> head), each takes 0.9 s (neighbours overlap), so with
+  // 19 spines the charge-up runs 8.95-18.85 s; everything after it is shifted by D (= 1.5 + 6.9 extra seconds vs round 4)
+  const D = 8.4, CYC = 24.4;
   let animT = 0;   // animation clock: only advances while the paper world is fully standing
-  let smokeClock = 0, standClock = 0;   // entrance-staging clocks (reset whenever the world folds)
+  let smokeClock = 0, standClock = 0, flameClock = 0, settleClock = 0;
+  const landing = new THREE.Vector3(11.2, 0.05, 7.9), lastDrop = new THREE.Vector3(1e3, 0, 1e3), _lo = new THREE.Vector3(), _ld = new THREE.Vector3(); let dropIdx = 0;   // breath landing point + burn-trail bookkeeping   // entrance-staging clocks (reset whenever the world folds)
   let lastHitT = -9;   // animT of the latest explosion ON the monster: the flinch keys off the event itself (GPT R04), not a fixed time list
   H.onStep((t, dt) => {
     const openK = H.openness ?? 1, standing = openK > 0.97, fx = openK > 0.5;
@@ -559,16 +593,19 @@ if (!flags.TEST) {
     // ENTRANCE STAGING (MAX, 2026-12-18): the cast enters in order - buildings finish rising, THEN the
     // flames catch, THEN the smoke climbs, searchlights switch on, and only then do the jets fly in.
     if (openK < 0.5) { smokeClock = 0; standClock = 0; }
-    const stageFlame = openK > 0.9;
+    settleClock = openK > 0.995 ? settleClock + dt : 0;
+    const stageFlame = settleClock > 0.6;   // round 5: the fire catches only once the paper world has stood fully open for 0.6 s
     if (stageFlame) smokeClock += dt;
     // ONE chained timeline (Claude B / GPT R01): smoke only after the flames, searchlights only after
     // the smoke, jets only after the searchlights - the old independent triggers let the beams and
     // jets arrive BEFORE the smoke. Static paper smoke is gated by the same cue as the dynamic smoke.
-    const stageSmoke = smokeClock > 1.2, stageSearch = smokeClock > 2.0;
-    if (standing && smokeClock > 2.6) standClock += dt;
+    const stageSmoke = smokeClock > 1.0, stageSearch = smokeClock > 3.0, smokeK = sstep(1.0, 4.5, smokeClock);   // smoke GROWS in over 3.5 s after the flames; beams and jets follow
+    if (standing && smokeClock > 3.8) standClock += dt;
     const jetK = sstep(0.1, 2.6, standClock);
+    flameClock = stageFlame ? flameClock + dt : 0; const flameK = Math.max(0.05, sstep(0, 0.7, flameClock));   // the flames flare up over 0.7 s instead of popping
     for (const f of anim.flameVis || []) f.visible = stageFlame;
-    if (anim.smokeMound) anim.smokeMound.visible = stageSmoke;
+    if (anim.smokeMound) { anim.smokeMound.visible = stageSmoke; anim.smokeMound.scale.setScalar(Math.max(0.02, smokeK)); }
+    if (smokePuffs) smokePuffs.ramp = smokeK;
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     if (live && stageSmoke) life.update(dt, H.target);
     for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; c.g.userData.follow?.(openK); }
@@ -597,11 +634,14 @@ if (!flags.TEST) {
       j.g.rotation.set(0, Math.atan2(-hz, hx), 0.28 * j.dir);
     }
     for (const s of anim.searchlights || []) { s.g.visible = stageSearch; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
-    for (const gf of anim.groundFires || []) gf.visible = live && cyc > 11.2 + D && cyc < 15.6 + D;
     anim.flashes.forEach((f, i) => { f.visible = live && cyc > 5 && cyc < 9 && ((tt * 0.9 + i * 0.47) % 1) < 0.14; });
-    anim.flames.forEach((f, i) => { f.scale.set(0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3), 0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7), 1); });
+    anim.flames.forEach((f, i) => { f.scale.set((0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3)) * flameK, (0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7)) * flameK, 1); });
+    // BREATH LEAN (MAX round 5): the whole upper body folds forward over the hips for the breath - upper pivot only, feet stay put
+    const SWEEP_AMP = 0.15, SWEEP_W = 2 * Math.PI * 0.75, JET_K = 0.60;   // jet pitch coefficient: re-aimed from the mouth's measured pose in the new crouch so the landing stays on the discs
+    const LEAN = 0.45, leanK = sstep(10.0 + D, 11.1 + D, cyc) * (1 - sstep(12.8 + D, 14.0 + D, cyc));   // folds forward just before the breath, holds through it, rises with the head-down
     const raise = sstep(9.7 + D, 10.6 + D, cyc) - sstep(12.9 + D, 13.9 + D, cyc);
     const breath = sstep(11.0 + D, 11.35 + D, cyc) * (1 - sstep(12.5 + D, 12.9 + D, cyc));
+    if (anim.head) anim.head.rotation.y = SWEEP_AMP * breath * Math.sin((cyc - 11.0 - D) * SWEEP_W);   // round 5: small side-to-side sweep while breathing
     if (anim.head) anim.head.rotation.x = -0.38 * raise + 0.52 * breath;
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
@@ -610,8 +650,9 @@ if (!flags.TEST) {
     // each spine sits retracted in its slit (30% stub) and pokes out in three ratchet steps, tail tip
     // first, neck last (8.95-10.45 s, once the stance below has settled); they stay out through the
     // roar and breath, then retract across the embers, tail first.
+    const nSp = (anim.spines || []).length;
     (anim.spines || []).forEach((s) => {
-      const p = Math.min(1, Math.max(0, (cyc - (8.95 + s.ord * 2.4)) / 0.6));   // 3.0 s of growth: 0.6 s per spine, staggered over 2.4 s
+      const p = Math.min(1, Math.max(0, (cyc - (8.95 + s.ord * (nSp - 1) * 0.5)) / 0.9));   // round 5 (MAX): 0.5 s between spine starts, 0.9 s per spine (three ratchet thirds inside it)
       const seg3 = Math.min(1, (Math.floor(p * 3) + sstep(0.1, 0.9, (p * 3) % 1)) / 3);
       const grown = seg3 * (1 - sstep(13.2 + D + s.ord * 0.35, 14.8 + D + s.ord * 0.35, cyc));
       s.node.scale.set(1, 0.13 + 0.95 * grown, 1);   // hidden 13% stub -> 108% fully out (MAX: bigger contrast on phones)
@@ -625,7 +666,7 @@ if (!flags.TEST) {
     // upper body leans a little further forward and the tail lifts OFF the ground from the butt pivot,
     // counter-swinging while it breathes. Feet never move: the lean is on anim.upper, the tail on its own pivot.
     const stanceK = sstep(8.2, 9.0, cyc) * (1 - sstep(13.0 + D, 14.0 + D, cyc));
-    if (anim.upper) { anim.upper.rotation.x = 0.10 * breath + 0.085 * crouchK + 0.055 * stanceK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
+    if (anim.upper) { anim.upper.rotation.x = LEAN * leanK + 0.085 * crouchK + 0.055 * stanceK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
     if (anim.tailPivot) { anim.tailPivot.rotation.x = 0.17 * stanceK + 0.05 * breath; anim.tailPivot.rotation.y = 0.06 * Math.sin(tt * 1.7) * breath; for (const ts of anim.tailSegs || []) ts.node.rotation.x = ts.baseRx + 0.04 * ts.i * stanceK; }
     // weight: the monster flinches at each impact and leans into the breath (reviewers: it read as a figurine)
     let flinch = 0; { const d = tt - lastHitT; if (d > 0 && d < 0.4) flinch = (1 - d / 0.4) * Math.sin(d * 42); }
@@ -633,16 +674,28 @@ if (!flags.TEST) {
     const fadeK = sstep(0.5, 0.97, openK);
     breathLight.intensity = breath * 3.4 * fadeK;
     chargeLight.intensity = 0;   // retired with the glow wave (MAX: the charge is the spines growing, not light)
-    if (anim.beam) { const on = live && cyc > 11.0 + D && cyc < 12.8 + D; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.82 * breath; const grow = Math.min(1, (cyc - 11.0 - D) / 0.3) * (1 - sstep(12.5 + D, 12.8 + D, cyc));
+    if (anim.beam) { const on = live && cyc > 11.0 + D && cyc < 12.8 + D; anim.beam.visible = on; if (on) { anim.beam.rotation.x = JET_K * breath; const grow = Math.min(1, (cyc - 11.0 - D) / 0.3) * (1 - sstep(12.5 + D, 12.8 + D, cyc));
       for (const part of anim.beamParts || []) {   // core steady, rolling layers pulsing out of phase
         if (part.kind !== 'core') part.g.rotation.z = tt * ({ roll: 4.2, roll2: -5.1, tongue: 3.3, tongue2: -2.7 }[part.kind] || 0);   // the ribbons twist about the jet axis: a curling tongue, not a cone
         if (part.kind === 'core') part.g.scale.set(0.97 + 0.05 * Math.sin(tt * 37), 0.97 + 0.05 * Math.cos(tt * 33), Math.max(0.05, grow));
         else if (part.kind === 'roll') part.g.scale.set(0.92 + 0.16 * Math.sin(tt * 23 + 1), 0.92 + 0.16 * Math.cos(tt * 19), Math.max(0.05, grow));
         else part.g.scale.set(0.94 + 0.13 * Math.sin(tt * 27 + 2.4), 0.94 + 0.13 * Math.cos(tt * 25 + 0.8), Math.max(0.05, grow));
       } } }
+    // LANDING FOLLOW (MAX round 5): every frame while the jet is on, intersect the jet axis with the ground; the three
+    // spread discs and the three ground-fire clusters ride that point, and fire clusters are dropped along the swept path
+    const fireWin = live && cyc > 11.2 + D && cyc < 15.6 + D;
+    if (cyc < 11.0 + D) { landing.set(11.2, 0.05, 7.9); lastDrop.set(1e3, 0, 1e3); dropIdx = 0; for (const t of anim.trailFires) t.userData.t0 = -1; }
+    if (live && anim.beam && anim.beam.visible && breath > 0.9) {   // only on the breath plateau: while the head is still rising/lowering the axis is too shallow to give a landing on the discs
+      monster.updateWorldMatrix(true, true); anim.beam.getWorldPosition(_lo); _ld.set(0, 0, 10); anim.beam.localToWorld(_ld); _ld.sub(_lo).normalize();
+      if (_ld.y < -0.05) { const u = -_lo.y / _ld.y; landing.copy(_lo).addScaledVector(_ld, u); landing.y = 0.05;
+        if (dropIdx < anim.trailFires.length && landing.distanceTo(lastDrop) > 2.0) { const t = anim.trailFires[dropIdx++]; t.position.copy(landing); t.userData.t0 = cyc; lastDrop.copy(landing); } }
+    }
+    for (const d of anim.spread || []) { d.position.x = landing.x; d.position.z = landing.z; }
+    for (const gf of anim.groundFires || []) { gf.visible = fireWin; gf.position.set(landing.x + gf.userData.off[0], 0.05, landing.z + gf.userData.off[1]); }
+    for (const t of anim.trailFires || []) { const k = t.userData.t0 < 0 ? 0 : sstep(0, 0.5, cyc - t.userData.t0); t.visible = fireWin && k > 0; t.scale.setScalar(Math.max(0.05, k)); }
     (anim.spread || []).forEach((d, i) => { const on = live && cyc > 11.05 + D && cyc < 13.4 + D; d.visible = on; if (on) { const k = sstep(11.05 + D, 11.5 + D, cyc) * (1 - sstep(12.9 + D, 13.4 + D, cyc)); const s = Math.max(0.05, k) * (0.92 + 0.13 * Math.sin(tt * 21 + i * 2.1)); d.scale.set(s, s, s); } });
   });
-  H.onRestart(() => { animT = 0; smokeClock = 0; standClock = 0; lastHitT = -9; for (const m of anim.missiles) { m.cur = -1; m.boomed = false; m.g.visible = false; if (m.boom) m.boom.visible = false; } life.reset(H.target); });   // restart replays EVERYTHING from 0: cycle, entrance staging and projectile state (GPT R03)
+  H.onRestart(() => { animT = 0; smokeClock = 0; standClock = 0; flameClock = 0; settleClock = 0; dropIdx = 0; lastDrop.set(1e3, 0, 1e3); lastHitT = -9; for (const m of anim.missiles) { m.cur = -1; m.boomed = false; m.g.visible = false; if (m.boom) m.boom.visible = false; } life.reset(H.target); });   // restart replays EVERYTHING from 0: cycle, entrance staging and projectile state (GPT R03)
 }
 
 H.start();

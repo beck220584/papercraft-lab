@@ -217,7 +217,7 @@ export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [
           for (let k = 0; k < perEmitter; k++) {
             const i = e * perEmitter + k, age = ((time / life + S[i * 2] + k / perEmitter) % 1), t = age * life;
             _p.set(_w.x + WX * drift * H * t + Math.sin(t * 1.9 + k) * wobble * H, _w.y + rise * H * t, _w.z + WZ * drift * H * t + Math.cos(t * 1.4 + k) * wobble * H);
-            const s = lerp(size[0], size[1], age) * H * S[i * 2 + 1] * smooth(0, 0.12, age) * (1 - smooth(0.72, 1, age)) * factor(this);
+            const s = lerp(size[0], size[1], age) * H * S[i * 2 + 1] * smooth(0, 0.12, age) * (1 - smooth(0.72, 1, age)) * factor(this) * (this.ramp ?? 1);   // local patch (papercraft-lab round 5): a 0..1 fade-in multiplier the scene may set on a puffs kind
             _q.copy(camera.quaternion).multiply(_qz.setFromAxisAngle(_Z, spin * t + i * 2.1));   // a slow turn in the view plane
             _s.setScalar(s); mesh.setMatrixAt(shown++, _m.compose(_p, _q, _s));
           }
