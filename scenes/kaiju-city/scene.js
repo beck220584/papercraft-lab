@@ -86,12 +86,17 @@ H.printGround(({ g, ppu, X, Z, rnd, washes, torn, drifts }) => {
   // the smashed plaza under the monster: grey rubble wash + cracks
   torn([[ -13, 6], [11, 6], [14, -7], [4, -12], [-10, -11], [-14, -3]], '#9a917f', 'rgba(60,50,35,0.25)');
   g.strokeStyle = P2.rgba('#4a4234', 0.55); g.lineWidth = 0.07 * ppu;
-  for (let k = 0; k < 9; k++) { const a = rnd() * Math.PI * 2, r0 = 2 + rnd() * 3; g.beginPath(); g.moveTo(X(Math.cos(a) * r0), Z(-2 + Math.sin(a) * r0)); g.lineTo(X(Math.cos(a) * (r0 + 3 + rnd() * 4)), Z(-2 + Math.sin(a) * (r0 + 3 + rnd() * 4))); g.stroke(); }
-  // the scorched clearing in front of the monster: a charred fan where the breath keeps landing
-  const scorchBlob = (cx, cz, rx, rz, n) => { const pts = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, rr = 0.78 + rnd() * 0.3; pts.push([cx + Math.cos(a) * rx * rr, cz + Math.sin(a) * rz * rr]); } return pts; };
-  torn(scorchBlob(7.0, 8.6, 6.8, 4.4, 15), 'rgba(56,49,40,0.5)', 'rgba(30,26,20,0.3)');
-  torn(scorchBlob(7.4, 9.2, 4.2, 2.7, 13), 'rgba(41,36,29,0.55)', 'rgba(0,0,0,0)');
-  torn(scorchBlob(10.8, 7.2, 3.4, 2.2, 11), 'rgba(56,49,40,0.38)', 'rgba(0,0,0,0)');
+  for (let k = 0; k < 14; k++) { const a = rnd() * Math.PI * 2, r0 = 1.5 + rnd() * 3; g.beginPath(); g.moveTo(X(Math.cos(a) * r0), Z(-2 + Math.sin(a) * r0)); g.lineTo(X(Math.cos(a) * (r0 + 3 + rnd() * 5)), Z(-2 + Math.sin(a) * (r0 + 3 + rnd() * 5))); g.stroke(); }
+  // destruction radiating from the monster (MAX, 2026-12-18: he likes the black patch, but it must read
+  // as damage - worst at the monster's feet, fading outward - not as three stacked stickers)
+  const scorchBlob = (cx, cz, rx, rz, n) => { const pts = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, rr = 0.72 + rnd() * 0.38; pts.push([cx + Math.cos(a) * rx * rr, cz + Math.sin(a) * rz * rr]); } return pts; };
+  torn(scorchBlob(2.0, 1.5, 10.5, 7.5, 17), 'rgba(52,45,36,0.34)', 'rgba(30,26,20,0.22)');   // wide faint damage field
+  torn(scorchBlob(4.8, 5.6, 7.6, 5.2, 15), 'rgba(50,43,34,0.42)', 'rgba(28,24,18,0.25)');     // breath-landing fan, mid char
+  torn(scorchBlob(1.2, 0.2, 5.2, 3.8, 13), 'rgba(36,31,24,0.55)', 'rgba(0,0,0,0)');           // black core at the feet (the patch MAX likes)
+  // debris speckle: dense and dark near the monster, sparse and pale further out
+  for (let k = 0; k < 130; k++) { const a = rnd() * Math.PI * 2, rr = Math.pow(rnd(), 1.6) * 11; const dx = Math.cos(a) * rr, dz = -1 + Math.sin(a) * rr * 0.78; const near = 1 - rr / 11;
+    g.fillStyle = P2.rgba(near > 0.55 ? '#241f18' : '#5c5342', 0.16 + near * 0.4);
+    g.beginPath(); g.ellipse(X(dx), Z(dz), (0.1 + rnd() * 0.3 * (0.5 + near)) * ppu, (0.07 + rnd() * 0.2) * ppu, rnd() * 3, 0, 7); g.fill(); }
   for (const [fx, fz] of [[9, 9.5], [13, 10.8], [6.5, 12.6]]) { g.fillStyle = 'rgba(30,26,21,0.3)'; g.beginPath(); g.ellipse(X(fx), Z(fz), 1.9 * ppu, 1.35 * ppu, 0, 0, 7); g.fill(); }
   for (let k = 0, n = 42; k < n; k++) {   // a few dim ember flecks in the char (centred on the NEW breath-landing spots, Claude round-2)
     const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
@@ -170,30 +175,50 @@ const monster = new THREE.Group();
     const beamPts = (len, wid) => [[0, -wid * 0.28], [len * 0.62, -wid * 0.62], [len * 0.97, -wid], [len, 0], [len * 0.97, wid], [len * 0.62, wid * 0.62], [0, wid * 0.28]];
     const beamCard = (len, wid, col, seed) => P3.makeCard(beamPts(len, wid), { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.35), { alpha: 0.3, blurPx: 4 }); } });
     const beam = new THREE.Group();
-    for (const [len, wid, col, sd] of [[23, 2.6, '#e8641e', 401], [19, 1.9, '#f59a23', 403], [14, 1.2, '#ffe9a8', 405]]) {
-      const a = beamCard(len, wid, col, sd); a.rotation.y = -Math.PI / 2; beam.add(a);
-      const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1); b.rotation.y = -Math.PI / 2; wrap.add(b); beam.add(wrap);
+    anim.beamParts = [];
+    // three-stage breath (MAX, 2026-12-18, from the reviewers' note: the old beam read as a laser) -
+    // a steady bright CORE, two ROLLING layers pulsing out of phase around it, and a ground-spread disc
+    // where it lands (built with the monster below, at scene level)
+    for (const [len, wid, col, sd, kind] of [[23, 2.6, '#e8641e', 401, 'roll'], [19, 1.9, '#f59a23', 403, 'roll2'], [14, 1.2, '#ffe9a8', 405, 'core']]) {
+      const pair = new THREE.Group();
+      const a = beamCard(len, wid, col, sd); a.rotation.y = -Math.PI / 2; pair.add(a);
+      const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1); b.rotation.y = -Math.PI / 2; wrap.add(b); pair.add(wrap);
+      beam.add(pair); anim.beamParts.push({ g: pair, kind });
     }
     beam.position.set(0, 0.9, 2.6); beam.visible = false; headNode.add(beam); anim.beam = beam;
   }
   // glowing back spines: big on the torso, shrinking down the tail
   const spinePaint = (P) => { P.gradient('#9fdcff', '#0f6fd0', 0.5); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#eaf7ff', 0.85); g.beginPath(); g.moveTo(box.x0 + box.w * 0.45, box.y0); g.lineTo(box.x0 + box.w * 0.55, box.y0); g.lineTo(box.x0 + box.w * 0.5, box.y1 - box.h * 0.08); g.closePath(); g.fill(); }); P.innerShade('#0b4f86', { alpha: 0.4, blurPx: 4 }); P.glow((g) => { const b = P.box; g.fillRect(b.x0, b.y0, b.w, b.h); }); };
   anim.spines = [];
-  const spine = (w, h, x, y, z, tilt = 0) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 71 + Math.round(x * 10 + y), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 }); m.position.set(x, y, z); m.rotation.y = Math.PI / 2; m.rotation.z = tilt; monster.add(m); anim.spines.push({ node: m, key: (19 - y) + (-z - 3.3) * 0.55 }); };
+  // a dark slit card lying at each spine's base (MAX, 2026-12-18): the box reads as cut open there,
+  // so the spine has somewhere to sit while retracted and somewhere to poke out of when it grows
+  const slotPaint = (P) => { P.fill('#12161d'); P.innerShade('#05070a', { alpha: 0.7, blurPx: 3 }); };
+  const slot = (w, x, y, z, yaw) => { const pts = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push([Math.cos(a) * w / 2, Math.sin(a) * w * 0.13]); } const m = P3.makeCard(pts, { ...cardOpts(), seed: 67 + Math.round(x * 7 + y * 3 - z * 5), paint: slotPaint }); m.rotation.order = 'YXZ'; m.rotation.y = yaw; m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); monster.add(m); return m; };
+  const spine = (w, h, x, y, z, tilt = 0) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 71 + Math.round(x * 10 + y), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 }); m.position.set(x, y, z); m.rotation.y = Math.PI / 2; m.rotation.z = tilt; monster.add(m); anim.spines.push({ node: m, key: (19 - y) + (-z - 3.3) * 0.55 }); slot(w * 1.05, x, y + 0.05, z, Math.PI / 2); };
   spine(2.8, 5.4, 0, 17.5, -3.8, -0.15); spine(2.5, 4.6, 0, 14.0, -3.85, -0.1); spine(2.2, 3.9, 0, 10.6, -3.75, -0.05);
   spine(1.9, 3.1, 0, 7.6, -3.3, 0); spine(1.6, 2.5, 0, 5.2, -3.5, 0.05);
   // side rows angled outward, so the blue fan reads from the front too
-  const spineSide = (w, h, sx, y, z) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 75 + Math.round(y * 3 + sx), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 }); m.position.set(sx, y, z); m.rotation.y = Math.PI / 2 - Math.sign(sx) * 0.85; monster.add(m); anim.spines.push({ node: m, key: (19 - y) + (-z - 3.3) * 0.55 }); };
+  const spineSide = (w, h, sx, y, z) => { const m = P3.makeCard([[-w / 2, 0], [w / 2, 0], [w * 0.08, h], [-w * 0.22, h * 0.72]], { ...cardOpts(), seed: 75 + Math.round(y * 3 + sx), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 }); m.position.set(sx, y, z); m.rotation.y = Math.PI / 2 - Math.sign(sx) * 0.85; monster.add(m); anim.spines.push({ node: m, key: (19 - y) + (-z - 3.3) * 0.55 }); slot(w * 1.05, sx, y + 0.05, z, Math.PI / 2 - Math.sign(sx) * 0.85); };
   spineSide(2.4, 5.2, 3.4, 17.6, -3.6); spineSide(2.4, 5.2, -3.4, 17.6, -3.6);
   spineSide(2.1, 4.4, 3.5, 14.4, -3.65); spineSide(2.1, 4.4, -3.5, 14.4, -3.65);
   spineSide(1.8, 3.6, 3.5, 11.2, -3.6); spineSide(1.8, 3.6, -3.5, 11.2, -3.6);
   // tail: shrinking segments curving away to the left-back, spines on top
   const tailSegs = [[0, -5.5, 0, 3.4, 4.6], [-2.6, -9.3, 0.5, 2.9, 4.0], [-6.2, -12.2, 0.9, 2.4, 3.4], [-10.6, -13.8, 1.25, 1.9, 2.8], [-15.2, -14.4, 1.5, 1.4, 2.2]];
+  const tailNodes = [], tailSegRecs = [];
   for (const [tx, tz, tyaw, th, ts] of tailSegs) {
     const seg = block(ts, ts + 0.7, th, { wall: skin, roof: skin }, 81 + Math.round(-tz)); seg.position.set(tx, 0, tz); seg.rotation.y = tyaw; monster.add(seg); groundKids.add(seg);   // the tail rests on the ground too
+    tailNodes.push(seg); tailSegRecs.push({ node: seg, i: tailSegRecs.length, baseRx: 0 });
     const sm = P3.makeCard([[-ts * 0.26, 0], [ts * 0.26, 0], [0, th * 0.52]], { ...cardOpts(), seed: 91 + Math.round(-tz), paint: spinePaint, glowColor: '#7fd4ff', glow: 0.55 });
     sm.position.set(tx, th - 0.1, tz); sm.rotation.y = Math.PI / 2 + tyaw; monster.add(sm); groundKids.add(sm); anim.spines.push({ node: sm, key: (19 - (th - 0.1)) + (-tz - 3.3) * 0.55 });
+    tailNodes.push(sm); tailNodes.push(slot(ts * 0.6, tx, th + 0.04, tz, Math.PI / 2 + tyaw));
   }
+  // tail pivot at the BUTT (MAX, 2026-12-18: the tail joins the body at the hips, so it must lift from
+  // there): segments, their spines and their slots are re-parented under one pivot at the hips' rear;
+  // the stance driver rotates it to lift the tail off the ground while the feet stay planted.
+  monster.updateMatrixWorld(true);
+  const tailPivot = new THREE.Group(); tailPivot.position.set(0, 3.4, -3.2); monster.add(tailPivot); groundKids.add(tailPivot);
+  for (const n of tailNodes) tailPivot.attach(n);
+  anim.tailPivot = tailPivot; anim.tailSegs = tailSegRecs;
   anim.spines.sort((a, b) => b.key - a.key); anim.spines.forEach((s, i) => { s.ord = anim.spines.length > 1 ? i / (anim.spines.length - 1) : 0; });   // ord 0 = tail tip, 1 = neck: the charge-up wave order
   // ROAAAR!! burst riding above the head
   const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
@@ -225,6 +250,11 @@ const monster = new THREE.Group();
 }
 place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
 H.spots.kaiju = [0, -3, 10, 36];
+// breath ground-spread: two flat flame discs where the beam lands, scaled by the driver during the breath
+{
+  const disc = (r, col, seed) => { const pts = []; for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, rr = r * (0.82 + (seed % 5) * 0.05 + ((i * 37 + seed) % 4) * 0.04); pts.push([Math.cos(a) * rr, Math.sin(a) * rr * 0.78]); } const m = P3.makeCard(pts, { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.4, blurPx: 5 }); } }); m.rotation.x = -Math.PI / 2; m.position.set(9.5, 0.07, 10.4); m.visible = false; H.scene.add(m); return m; };
+  anim.spread = [disc(6.0, '#e8641e', 409), disc(3.6, '#f59a23', 411)];
+}
 
 // ---------- towers ----------
 const tower = (x, z, h, base, seed, o = {}) => {
@@ -317,8 +347,7 @@ const sfx = (text, w, x, z, yaw, s = 1) => {
   const burst = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, r = i % 2 ? 0.85 : 1; burst.push([Math.cos(a) * w * r, Math.sin(a) * w * 0.52 * r + w * 0.52]); }
   popup(burst, (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.5}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.08; g.strokeStyle = '#221d16'; g.strokeText(text, 0, 0); g.fillStyle = '#2e2a24'; g.fillText(text, 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.2, blurPx: 4 }); }, { x, z, yaw, scale: s });
 };
-sfx('BLAM!', 2.6, 6.5, 16.8, -0.2, 1.1);
-sfx('RATATAT', 2.2, 19.5, 1.5, 0.5, 0.9);
+// (BLAM! / RATATAT ground text cards removed 2026-12-18 at MAX's word: at that distance the lens just blurs them)
 
 const carPaint = (col) => (P) => { P.fill(col); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#2c3840', 0.9); g.fillRect(box.x0 + box.w * 0.18, box.y0 + box.h * 0.52, box.w * 0.64, box.h * 0.3); }); P.innerShade('#1c1a14', { alpha: 0.35, blurPx: 3 }); };
 const carCols = ['#7a4a3a', '#4a5d75', '#8c8578', '#5d7050', '#a03a30'];
@@ -547,24 +576,40 @@ if (!flags.TEST) {
     if (anim.jaw) anim.jaw.rotation.x = 0.25 + 0.85 * raise;
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
     (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 15.1 - lt * 2.4 * breath; } });   // ring y is in upper-pivot space: 21.3 - 6.2
-    // CHARGE-UP (both reviewers' P0, MAX picked it 2026-12-18): after the volley a quiet beat, then the
-    // spines ignite one by one from tail tip to neck (9.0-10.4 s) while the monster crouches; the glow
-    // holds through the breath and decays across the embers. Base glow is dim (0.55) so the wave reads.
-    let maxLit = 0;
-    (anim.spines || []).forEach((s) => { const lit = sstep(9.0 + s.ord * 1.05, 9.35 + s.ord * 1.05, cyc) * (1 - sstep(13.0, 15.4, cyc)); if (lit > maxLit) maxLit = lit; if (s.node.userData.setGlow) s.node.userData.setGlow(0.55 + lit * 3.0); const sc = 1 + lit * 0.12; s.node.scale.set(sc, sc, sc); });
+    // CHARGE-UP, physical not luminous (MAX, 2026-12-18: no glow wave - the spines themselves grow):
+    // each spine sits retracted in its slit (30% stub) and pokes out in three ratchet steps, tail tip
+    // first, neck last (8.95-10.45 s, once the stance below has settled); they stay out through the
+    // roar and breath, then retract across the embers, tail first.
+    (anim.spines || []).forEach((s) => {
+      const p = Math.min(1, Math.max(0, (cyc - (8.95 + s.ord * 1.0)) / 0.5));
+      const seg3 = Math.min(1, (Math.floor(p * 3) + sstep(0.1, 0.9, (p * 3) % 1)) / 3);
+      const grown = seg3 * (1 - sstep(13.2 + s.ord * 0.35, 14.8 + s.ord * 0.35, cyc));
+      s.node.scale.set(1, 0.3 + 0.7 * grown, 1);
+    });
     // crouch WITHOUT sinking (GPT R04 + R04-2): the old whole-body -0.5 drop pushed the feet through
     // the ground, and even a ground-origin pitch would dip the toe end of the foot blocks. So the
     // pitch AND the breathing bob act on the upper-body pivot only (anim.upper, hip height); the
     // legs, feet, claws and tail are not children of it and stay exactly where they were built.
     const crouchK = sstep(8.9, 9.7, cyc) * (1 - sstep(10.5, 11.1, cyc));
-    if (anim.upper) { anim.upper.rotation.x = 0.05 * breath + 0.085 * crouchK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
+    // T-REX STANCE (MAX, 2026-12-18): before charging, the monster settles into its firing stance -
+    // upper body leans a little further forward and the tail lifts OFF the ground from the butt pivot,
+    // counter-swinging while it breathes. Feet never move: the lean is on anim.upper, the tail on its own pivot.
+    const stanceK = sstep(8.2, 9.0, cyc) * (1 - sstep(13.0, 14.0, cyc));
+    if (anim.upper) { anim.upper.rotation.x = 0.05 * breath + 0.085 * crouchK + 0.055 * stanceK; anim.upper.position.y = 6.2 + Math.sin(tt * 0.9) * 0.12; }
+    if (anim.tailPivot) { anim.tailPivot.rotation.x = 0.17 * stanceK + 0.05 * breath; anim.tailPivot.rotation.y = 0.06 * Math.sin(tt * 1.7) * breath; for (const ts of anim.tailSegs || []) ts.node.rotation.x = ts.baseRx + 0.04 * ts.i * stanceK; }
     // weight: the monster flinches at each impact and leans into the breath (reviewers: it read as a figurine)
     let flinch = 0; { const d = tt - lastHitT; if (d > 0 && d < 0.4) flinch = (1 - d / 0.4) * Math.sin(d * 42); }
     monster.rotation.z = 0.016 * flinch;
     const fadeK = sstep(0.5, 0.97, openK);
     breathLight.intensity = breath * 3.4 * fadeK;
-    chargeLight.intensity = maxLit * 2.6 * fadeK;
-    if (anim.beam) { const on = live && cyc > 11.0 && cyc < 12.8; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 11.0) / 0.3) * (1 - sstep(12.5, 12.8, cyc)); anim.beam.scale.set(0.9 + 0.15 * Math.sin(tt * 31), 0.9 + 0.15 * Math.cos(tt * 27), Math.max(0.05, grow)); } }
+    chargeLight.intensity = 0;   // retired with the glow wave (MAX: the charge is the spines growing, not light)
+    if (anim.beam) { const on = live && cyc > 11.0 && cyc < 12.8; anim.beam.visible = on; if (on) { anim.beam.rotation.x = 0.85 * breath; const grow = Math.min(1, (cyc - 11.0) / 0.3) * (1 - sstep(12.5, 12.8, cyc));
+      for (const part of anim.beamParts || []) {   // core steady, rolling layers pulsing out of phase
+        if (part.kind === 'core') part.g.scale.set(0.97 + 0.05 * Math.sin(tt * 37), 0.97 + 0.05 * Math.cos(tt * 33), Math.max(0.05, grow));
+        else if (part.kind === 'roll') part.g.scale.set(0.92 + 0.16 * Math.sin(tt * 23 + 1), 0.92 + 0.16 * Math.cos(tt * 19), Math.max(0.05, grow));
+        else part.g.scale.set(0.94 + 0.13 * Math.sin(tt * 27 + 2.4), 0.94 + 0.13 * Math.cos(tt * 25 + 0.8), Math.max(0.05, grow));
+      } } }
+    (anim.spread || []).forEach((d, i) => { const on = live && cyc > 11.05 && cyc < 13.4; d.visible = on; if (on) { const k = sstep(11.05, 11.5, cyc) * (1 - sstep(12.9, 13.4, cyc)); const s = Math.max(0.05, k) * (0.92 + 0.13 * Math.sin(tt * 21 + i * 2.1)); d.scale.set(s, s, s); } });
   });
   H.onRestart(() => { animT = 0; smokeClock = 0; standClock = 0; lastHitT = -9; for (const m of anim.missiles) { m.cur = -1; m.boomed = false; m.g.visible = false; if (m.boom) m.boom.visible = false; } life.reset(H.target); });   // restart replays EVERYTHING from 0: cycle, entrance staging and projectile state (GPT R03)
 }
