@@ -39,15 +39,36 @@ const { flags } = H;
 // first re-asserts the fold state the first tap found, cancelling its toggle before the hinges have moved far.
 {
   const DEF = { yaw: H.view.yaw, pitch: H.view.pitch, dist: H.view.dist, tx: H.target.x, ty: H.target.y, tz: H.target.z };
-  const myPtrs = new Map(); let pinchPt = null, pinchT = -1e4, wheelPt = null, wheelT = -1e4, lastDist = H.view.dist;
-  const stamp = (e) => {   // capture phase: runs BEFORE the kit's own pointer handlers, so the midpoint is the pre-move one
-    if (e.type === 'pointerdown') myPtrs.set(e.pointerId, [e.clientX, e.clientY]); else if (myPtrs.has(e.pointerId)) myPtrs.set(e.pointerId, [e.clientX, e.clientY]);
-    if (myPtrs.size === 2) { const [a, b] = [...myPtrs.values()]; pinchPt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; pinchT = performance.now(); }
+  const canvas = H.renderer.domElement, myPtrs = new Map();
+  let pinchPt = null, pinchT = -1e4, wheelPt = null, wheelT = -1e4, lastDist = H.view.dist;
+  let lastTapT = -1e4, lastTapXY = null, pairOpen = true, pendingReset = false;
+  const cancelPair = () => { lastTapT = -1e4; lastTapXY = null; };
+  const invalidate = () => { cancelPair(); for (const p of myPtrs.values()) p.invalid = true; };
+  const stamp = (e) => {
+    if (e.type === 'pointerdown') {
+      if (e.target !== canvas || (e.pointerType === 'mouse' && e.button !== 0)) { invalidate(); return; }
+      myPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0, invalid: false });
+      if (myPtrs.size !== 1 || !e.isPrimary) invalidate();
+    } else {
+      const p = myPtrs.get(e.pointerId); if (!p) return;
+      p.moved += Math.max(Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0), Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y));
+      p.x = e.clientX; p.y = e.clientY;
+      if (p.moved >= 6) { p.invalid = true; cancelPair(); }
+    }
+    if (myPtrs.size === 2) { const [a, b] = [...myPtrs.values()]; pinchPt = [(a.x + b.x) / 2, (a.y + b.y) / 2]; pinchT = performance.now(); }
   };
   addEventListener('pointerdown', stamp, true); addEventListener('pointermove', stamp, true);
-  const drop = (e) => { myPtrs.delete(e.pointerId); if (myPtrs.size < 2) pinchPt = null; };
+  const drop = (e) => {
+    const p = myPtrs.get(e.pointerId), single = myPtrs.size === 1;
+    myPtrs.delete(e.pointerId); if (myPtrs.size < 2) pinchPt = null;
+    if (!p || !single || p.invalid || e.type !== 'pointerup' || e.target !== canvas || p.moved + Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y) >= 6) { cancelPair(); return; }
+    const now = performance.now();
+    if (lastTapXY && now - lastTapT < 320 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 48) { pendingReset = true; cancelPair(); }
+    else { lastTapT = now; lastTapXY = [e.clientX, e.clientY]; pairOpen = (H.openness ?? 1) > 0.5; }
+  };
   addEventListener('pointerup', drop, true); addEventListener('pointercancel', drop, true);
-  H.renderer.domElement.addEventListener('wheel', (e) => { wheelPt = [e.clientX, e.clientY]; wheelT = performance.now(); }, true);
+  addEventListener('blur', () => { invalidate(); myPtrs.clear(); pinchPt = null; });
+  canvas.addEventListener('wheel', (e) => { cancelPair(); wheelPt = [e.clientX, e.clientY]; wheelT = performance.now(); }, true);
   H.onStep(() => {   // step hooks run before the camera is placed, so the shifted target is used by this very frame
     if (pendingReset) {   // a double tap was seen since the last step: undo the fold toggle it caused, then reset the camera (see below)
       pendingReset = false; H.setOpen(pairOpen);
@@ -66,14 +87,6 @@ const { flags } = H;
   // handler at H.start(), AFTER this scene code, so its fold toggle lands after anything done inside the event
   // itself - the step hook is the first moment guaranteed to have the last word. pairOpen is the fold state the
   // FIRST tap of the pair found (openness has not moved yet at that instant, whichever handler ran first).
-  let lastTapT = -1e4, lastTapXY = null, pairOpen = true, pendingReset = false;
-  addEventListener('pointerup', (e) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const now = performance.now();
-    if (lastTapXY && now - lastTapT < 320 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 48 && myPtrs.size === 0) {
-      pendingReset = true; lastTapT = -1e4; lastTapXY = null;
-    } else { lastTapT = now; lastTapXY = [e.clientX, e.clientY]; pairOpen = (H.openness ?? 1) > 0.5; }
-  });
 }
 const D = P2.draw2;
 let rnd = P2.rng(4242);
@@ -456,7 +469,7 @@ const tank = (x, z, yaw, firing = false) => {
   if (firing) { const star = []; for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, r = i % 2 ? 0.45 : 1.05; star.push([Math.cos(a) * r, Math.sin(a) * r + 1]); }
     const flash = P3.makeCard(star, { ...cardOpts(), seed: 207, paint: (P) => { P.fill('#ffd94d'); P.innerShade('#e8641e', { alpha: 0.5, blurPx: 3 }); }, glowColor: '#ffc45a', glow: 2.4 });
     flash.position.set(0, 0.35, -3.1); tg.add(flash); anim.flashes.push(flash); }
-  const hh = place(foldable(g), 1.6, x, z, yaw); hh.tg = tg; (anim.tanks ||= []).push(hh);   // Claude's hookup on tanks too (MAX, 2026-12-18): hull/turret/barrel squash flat on fold
+  const hh = place(foldable(g), 1.6, x, z, yaw); hh.tg = tg; hh.barrel = barrel; (anim.tanks ||= []).push(hh); // R14: actual barrel axis available for shell launch
 };
 // round 10 (MAX): the front row is scattered left / middle / right and stands on the avenue's edges (the muzzle end pokes into a lane); the cars detour round them (driver below).
 // R10-05 (GPT): the obstacle is now the WHOLE tank - hull 2.5 wide, z -2.1..+1.3, and the barrel to its true tip at local z -3.65 (block 2.3 long from z -1.35); the footprint
@@ -474,22 +487,32 @@ for (const [tx, tz, ty, fire] of TANKS) {
 // West lane (14.9) is pushed toward the avenue's middle to pass the barrel tips of the near-edge tanks; the east lane (11.3) gives way to it (keeps a gap) and, separately,
 // is pushed outward by the far-edge tank. Each push is a smooth ramp (RAMP long) that starts before the car's nose reaches the footprint.
 const CAR_HW = 0.94, CAR_HL = 1.76, CAR_SAFE = 0.5, LANE_E = 11.3, LANE_W = 14.9, LANE_GAP = 2.25, RAMP = 8.5;
+const CAR_PAD = 0.12, TK_BODY_PAD = 0.15, TK_GUN_PAD = 0.25, ROAD_LO = 9.95, ROAD_HI = 15.85;
 const ss3 = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const OPP_GAP = 2 * CAR_HW + 0.55;   // centre-to-centre distance two opposing cars must keep (width + room for their yaw while swinging round a tank)
-const laneOwn = (isEast, x) => { const lane = isEast ? LANE_E : LANE_W; let best = 0;
-  for (const o of OBS) {
-    const lo = o.z0 - CAR_HW - CAR_SAFE, hi = o.z1 + CAR_HW + CAR_SAFE; if (lane < lo || lane > hi) continue;
-    const tz = (isEast ? hi : lo), sh = tz - lane; if (!(tz >= 9.95 && tz <= 15.85)) continue;
+// The zone envelope is a planning hint. A blocked corridor is explicit, never permission to pass a tank.
+const laneOwn = (isEast, x, obstacles = OBS) => {
+  const lane = isEast ? LANE_E : LANE_W; let best = 0, blocked = false;
+  for (const o of obstacles) {
     const w = ss3(o.x0 - CAR_HL - RAMP, o.x0 - CAR_HL, x) * (1 - ss3(o.x1 + CAR_HL, o.x1 + CAR_HL + RAMP, x));
-    if (Math.abs(sh * w) > Math.abs(best)) best = sh * w;
-  } return lane + best; };
-const laneZ = (east, x) => {
-  // the other lane's line is sampled over the car's length (+-3.5) so two opposing cars on different parts of a ramp still keep OPP_GAP between their bodies
-  let zo = 1e9; if (east) for (const dx of [-3.5, -1.75, 0, 1.75, 3.5]) zo = Math.min(zo, laneOwn(false, x + dx));
-  // priority to the west lane (the barrels of the near-edge tanks); the east lane yields to it. (The far-edge tank pushes the east lane out by 1.2, which leaves the west lane's
-  // 14.9 centre line still OPP_GAP away, so the west lane never has to yield.)
-  return east ? Math.min(laneOwn(true, x), zo - OPP_GAP) : laneOwn(false, x);
+    if (w <= 0) continue;
+    const lo = o.z0 - CAR_HW - CAR_SAFE - CAR_PAD, hi = o.z1 + CAR_HW + CAR_SAFE + CAR_PAD;
+    if (lane < lo || lane > hi) continue;
+    const choices = [lo, hi].filter(z => z >= ROAD_LO && z <= ROAD_HI).sort((a,b) => Math.abs(a-lane)-Math.abs(b-lane));
+    if (!choices.length) { blocked = true; } else { const sh = (choices[0] - lane) * w; if (Math.abs(sh) > Math.abs(best)) best = sh; }
+  }
+  return { z: lane + best, blocked };
 };
+const lanePlan = (east, x, obstacles = OBS) => {
+  const p = laneOwn(east, x, obstacles);
+  if (east) for (const dx of [-3.5, -1.75, 0, 1.75, 3.5]) {
+    const o = laneOwn(false, x + dx, obstacles); p.z = Math.min(p.z, o.z - OPP_GAP); p.blocked ||= o.blocked;
+  }
+  if (p.z < ROAD_LO || p.z > ROAD_HI) p.blocked = true;
+  p.z = Math.max(ROAD_LO, Math.min(ROAD_HI, p.z));
+  return p;
+};
+const laneZ = (east, x) => lanePlan(east, x).z;
 tank(-17, 1, -1.37, true); tank(16.2, -1.5, 1.48, true);
 // ===== round 13 (MAX): the tanks ROAM a bounded zone and fire without ever stopping =====
 // Round 12's fixed patrol scripts are gone (MAX: they drove out and came straight back to the same slot,
@@ -503,9 +526,9 @@ tank(-17, 1, -1.37, true); tank(16.2, -1.5, 1.48, true);
 const TK_W = 1.2, TK_V = 1.3;   // pivot rate (rad/s) and drive speed (u/s), as round 12
 const tkWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const TK_ZONE = [   // [x0, x1, z0, z1] the tank CENTRE may reach; the hull reaches up to 2.45 further (corner), the barrel tip up to 3.65
-  [-30.5, -18.5, 17.0, 18.5],   // A: the south kerb, west end (ruin cards stand at z >= 20.6, nearest rotated corners z 18.17 around x -20.5; the first roam measurement put the hull only 0.04 from a ruin card at cap 18.8, so the cap is 18.5 - measured clearance after the trim is in the round-13 verification notes)
-  [-8.5, 2.5, 6.4, 8.8],        // B: north of the avenue (the monster's toes reach z ~3.9; a south-facing nose reaches 6.4 - 2.1 = 4.3)
-  [8.5, 20.5, 17.0, 18.8],      // C: the south kerb, east end (mirror of A)
+  [-24.5, -18.5, 17.0, 18.5],   // R14 R13-01: trim west edge to home x; ruin16 clearance pending actual mesh rescan
+  [-8.5, 2.5, 6.75, 8.8],        // R14 R13-01: raise north limit 0.2 to avoid muzzle/monster contact
+  [8.5, 20.25, 17.0, 18.25],    // R14 R13-01: trim east and high-z edges for ruin30; pending actual mesh rescan
   [-21.0, -12.5, 0.6, 4.0],     // D: the west side street (parked car at (-17.2,-4) reaches z -2.2, hull min z 0.6 - 2.45 = -1.85; tower (-28,-1) face x -23.9, hull min x -21 - 2.45 = -23.45)
   [13.5, 20.5, -1.9, 1.2],      // E: east of the plaza (the parked fire engine spans z -11.35..-4.65 at x 13.25..15.95; hull min z -1.9 - 2.45 = -4.35; parked car (16,6.5) face z ~4.6, hull max z 1.2 + 2.45 = 3.65)
 ];
@@ -519,13 +542,13 @@ const roamStep = (r, dt) => {   // tracked movement only: a leg is a pure pivot 
   if (r.state === 'pivot') {
     const want = Math.atan2(-(r.tx - r.x), -(r.tz - r.z)), d = tkWrap(want - r.yaw), rate = TK_W * Math.min(1, Math.abs(d) / 0.5 + 0.2);
     r.yaw += Math.max(-rate * dt, Math.min(rate * dt, d));
-    if (Math.abs(tkWrap(want - r.yaw)) < 0.03) r.state = 'drive';
+    if (Math.abs(tkWrap(want - r.yaw)) < 0.03) { r.yaw=want; r.state='drive'; } // finish the pivot exactly before driving
     return;
   }
   const dist = Math.hypot(r.tx - r.x, r.tz - r.z);
   if (dist < 0.1) { r.state = 'wait'; r.wait = 0.4 + r.rng() * 0.9; return; }
   const v = TK_V * Math.min(1, dist / 1.4 + 0.15);
-  r.x -= Math.sin(r.yaw) * v * dt; r.z -= Math.cos(r.yaw) * v * dt;   // forward is local -z
+  const step=Math.min(dist,v*dt); r.x+=(r.tx-r.x)*step/dist; r.z+=(r.tz-r.z)*step/dist; // exact straight leg, no boundary-clamp deadlock
   r.x = Math.max(r.zone[0], Math.min(r.zone[1], r.x)); r.z = Math.max(r.zone[2], Math.min(r.zone[3], r.z));
 };
 const MON_AIM = [0, -3], TK_TIP = 3.15;   /* the monster stands at (0, -3); the turret pivot is 0.5 behind the hull's centre line start, the barrel tip 3.15 from the pivot */
@@ -537,19 +560,27 @@ const TK_HOME = [[-24.5, 17.7, 0.15], [-3, 8.3, -0.15], [14.5, 17.7, -0.1], [-17
 anim.tankRig = anim.tanks.map((h, i) => ({ h, home: TK_HOME[i], zone: TK_ZONE[i], rng: P2.rng(5200 + i * 17), x: TK_HOME[i][0], z: TK_HOME[i][1], yaw: TK_HOME[i][2], state: 'wait', wait: 1.2 + i * 0.8, tx: TK_HOME[i][0], tz: TK_HOME[i][1], flashT: -9, aim: [0, 0, 0, 0, 0], tip: [0, 1.4, 0] }));
 // the car detours (laneOwn) keep working on a STATIC rectangle per tank: the envelope of everything its HULL
 // (x +-1.25, z -2.1..+1.3, sampled over every heading) and its turret's barrel tip can sweep inside its whole ZONE
+// Analytic all-centre/all-yaw bound for the ideal authored hull and aimed barrel, with paper/lean padding.
+// The hull fits a circle. The turret pivot lives in the zone expanded by 0.5; component extrema of
+// the normalized vector to MON_AIM occur at the rectangle corners or where the other component is zero.
+const tankEnvelope = (Z) => {
+  const R = Math.hypot(1.25 + TK_BODY_PAD, 2.1 + TK_BODY_PAD);
+  const px0 = Z[0] - 0.5, px1 = Z[1] + 0.5, pz0 = Z[2] - 0.5, pz1 = Z[3] + 0.5;
+  const dx0 = MON_AIM[0] - px1, dx1 = MON_AIM[0] - px0, dz0 = MON_AIM[1] - pz1, dz1 = MON_AIM[1] - pz0;
+  const xs = [dx0, dx1], zs = [dz0, dz1];
+  if (dx0 <= 0 && dx1 >= 0) xs.push(0); if (dz0 <= 0 && dz1 >= 0) zs.push(0);
+  let ux0 = 0, ux1 = 0, uz0 = 0, uz1 = 0;
+  for (const x of xs) for (const z of zs) { const L = Math.hypot(x,z); if (!L) { ux0 = uz0 = -1; ux1 = uz1 = 1; continue; } ux0 = Math.min(ux0,x/L); ux1 = Math.max(ux1,x/L); uz0 = Math.min(uz0,z/L); uz1 = Math.max(uz1,z/L); }
+  // Both the padded forward and rear caps of the barrel rectangle are included.
+  const L = TK_TIP + TK_GUN_PAD, B = 0.15 + TK_GUN_PAD + TK_GUN_PAD;
+  return { x0: Math.min(Z[0]-R,px0+L*ux0-B), x1: Math.max(Z[1]+R,px1+L*ux1+B), z0: Math.min(Z[2]-R,pz0+L*uz0-B), z1: Math.max(Z[3]+R,pz1+L*uz1+B) };
+};
 {
-  const aim = [0, 0, 0, 0, 0];
   anim.tankRig.forEach((r, i) => {
-    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const ext = (wx, wz) => { x0 = Math.min(x0, wx); x1 = Math.max(x1, wx); z0 = Math.min(z0, wz); z1 = Math.max(z1, wz); };
-    const Z = r.zone;
-    for (let px = Z[0]; px <= Z[1] + 0.01; px += 0.75) for (let pz = Z[2]; pz <= Z[3] + 0.01; pz += 0.75) {
-      for (let a = 0; a < 16; a++) { const yw = a / 16 * Math.PI * 2, c = Math.cos(yw), sn = Math.sin(yw);
-        for (const [lx, lz] of [[-1.25, -2.1], [1.25, -2.1], [1.25, 1.3], [-1.25, 1.3]]) ext(px + lx * c + lz * sn, pz - lx * sn + lz * c); }
-      tkAim(px, pz, 0, aim); ext(aim[3], aim[4]);
-    }
-    tkAim(r.home[0], r.home[1], r.home[2], aim);
-    OBS[i] = { x0, x1, z0, z1, muzzle: [aim[3], aim[4]] };
-    r.tip = [aim[3], 1.4, aim[4]];
+    tkAim(r.home[0], r.home[1], r.home[2], r.aim);
+    OBS[i] = { ...tankEnvelope(r.zone), muzzle: [r.aim[3], r.aim[4]] };
+    r.tip = [r.aim[3], 1.4, r.aim[4]];
+    r.h.group.position.x=r.x; r.h.group.position.z=r.z; r.h.group.rotation.y=r.yaw;
   });
 }
 const sfx = (text, w, x, z, yaw, s = 1) => {
@@ -568,7 +599,8 @@ const carGroup = (ci, seed) => {
   return g;
 };
 for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16, 6.5, -1.5, 1]]) {
-  (anim.obst ||= []).push(place(foldable(carGroup(ci, 220 + ci)), 1.4, cx, cz, cyaw));   // Claude's hookup on parked cars too (MAX); also registered as a solid for the runners
+  const h = place(foldable(carGroup(ci, 220 + ci)), 1.4, cx, cz, cyaw);
+  (anim.obst ||= []).push(h); (anim.parkedCars ||= []).push({ h, kind: 'parked', home: [cx, cz, cyaw] });
 }
 // moving traffic on the avenue: added straight to the scene, driven by the step hook
 {
@@ -585,7 +617,7 @@ for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16,
 const _hS = new THREE.Vector3(), _hT = new THREE.Vector3(), _hD = new THREE.Vector3(), _hX = new THREE.Vector3(1, 0, 0);
 const _camD = new THREE.Vector3(), _camP = new THREE.Vector3(), _camS = new THREE.Vector3(), _camM = new THREE.Matrix4();
 const _rP = Array.from({ length: 27 }, () => new THREE.Vector3()), _rT = new THREE.Vector3(), _rS = new THREE.Vector3(), _rS2 = new THREE.Vector3(), _rC = new THREE.Vector3(), _rN = new THREE.Vector3();
-const TRK = { X: 14.6, ZP: -8, T0: 3.0, TD: 8.0, TS: 17.0, BIG: 1.6, XS: 50, ZA: -13, R: 5, ND: 76 };   // round 7 fix (MAX): the engine comes out of the gap between the two towers behind the target (the side street's far end, x 12-16 between (8,-25) and (20,-23)), drives SOUTH down the side street and parks at z -8 - it never touches the avenue; T* are seconds on the entrance clock smokeClock (0 = the moment the fires catch)
+const TRK = { X: 14.6, ZP: -8, T0: 3.0, TD: 8.0, TS: 21.0, BIG: 1.6, XS: 50, ZA: -13, R: 5, ND: 76 }; // R14: first spray +4 s; cycle still 14.5 s
 {
   const rp = (col, win) => (P) => { P.fill(col); P.draw(() => { const { box, g } = P; g.fillStyle = '#efe6d0'; g.fillRect(box.x0, box.y0 + box.h * 0.44, box.w, box.h * 0.09); if (win) { g.fillStyle = P2.rgba('#2c3840', 0.9); g.fillRect(box.x0 + box.w * 0.14, box.y0 + box.h * 0.55, box.w * 0.72, box.h * 0.28); } }); P.innerShade('#2a0a08', { alpha: 0.35, blurPx: 3 }); };
   const tr = new THREE.Group();
@@ -625,6 +657,7 @@ const TRK = { X: 14.6, ZP: -8, T0: 3.0, TD: 8.0, TS: 17.0, BIG: 1.6, XS: 50, ZA:
   anim.truck = { h: hg, latched: false, ribbons, splash, SEG, waterTex, waterNormal };
 }
 // tiny fleeing people on the avenue and sidewalks: body card with the head painted on
+const RUN_SCALE = 1.3; // all people, static, runner, jumper and their silhouettes
 const personCard = [P2.roughen([[-0.17, 0], [0.17, 0], [0.12, 0.38], [0.09, 0.5], [-0.09, 0.5], [-0.12, 0.38]], rnd), (P) => { P.fill('#33302c'); P.draw(() => { const { box, g } = P; g.fillStyle = '#33302c'; g.beginPath(); g.arc((box.x0 + box.x1) / 2, box.y1 - box.h * 0.06, box.w * 0.17, 0, 7); g.fill(); }); }];
 for (let k = 0; k < 16; k++) {
   const onAve = k < 11;
@@ -632,7 +665,8 @@ for (let k = 0; k < 16; k++) {
   const z = onAve ? between(9.6, 16.6) : between(-6, 6);
   if (Math.abs(x) < 6 && z > 8) continue;
   if (((x - 4.5) / 8.5) ** 2 + ((z - 5.5) / 5.5) ** 2 < 1) continue;   // nobody stands in the scorched clearing
-  popup(...personCard, { x, z, yaw: between(-0.7, 0.7) + (z > 12 ? 0 : Math.PI), scale: between(0.85, 1.1) });
+  const h = popup(...personCard, { x, z, yaw: between(-0.7, 0.7) + (z > 12 ? 0 : Math.PI), scale: between(0.85, 1.1) * RUN_SCALE });
+  (anim.staticPeople ||= []).push({ h, kind: 'person' });
 }
 
 // ---------- round 10 (MAX): twenty panicking runners + an occasional jumper: ONE instanced flat card (a single board, no joints or holes) in a bright amber ----------
@@ -641,12 +675,12 @@ for (let k = 0; k < 16; k++) {
 // MAX (final round 10): the runners roam the WHOLE ground (no longer just the avenue); the only rule is that they never go through a solid object.
 const RUN_B = { x0: -34, x1: 34, z0: -25.6, z1: 17.7 };   // round 11 (MAX): pulled in to the middle of the city: inside the two outermost buildings' inner edges (x +-33.9), between the river (z < -26) and the wreckage band (z >= 18.0; the kerb ends at 17.8)
 // "denser" (MAX): 24 runners (was 20), and 3 of every 5 destinations / start points fall in the part of the ground the default camera actually shows (RUN_VIEW); the rest are anywhere on the ground, so they still roam all of it
-const RUN_N = 24, RUN_VIEW = { x0: -30, x1: 30, z0: -12, z1: 16 }, RUN_P = 0.5, RUN_CORP = 8;   // RUN_CORP: at most 8 scorched bodies lying at once
+const RUN_N = 24, RUN_VIEW = { x0: -30, x1: 30, z0: -12, z1: 16 }, RUN_P = 0.5, RUN_CORP = RUN_N + 1; // one smoke emitter per runner plus the jumper, not a death cap
 const RUN_V0 = 0.8, RUN_VR = 0.5;   // round 13 (MAX): actually slow them down this time - 0.8-1.3 units/s (round 11 only got them to 1.7-2.8 despite the report claiming this range; the weave/wobble frequencies are unchanged)
 // Solids the runners steer round: every tower (incl. the burning one), the monster, all five tanks, all 16 wreckage cards, the three parked cars, and the fire engine while it is
 // on the street. Footprints are convex hulls of the real mesh vertices in world xz (built once the city stands; the monster's is refreshed 5x a second as it moves).
 // NOT solids: the five driving cars, the tiny static standing people, rubble mounds / shard cards on the ground, lamps and the flame/smoke effects.
-const RUN_M = 1.0, RUN_INF = 3.0;   // hard keep-out distance from a footprint (sim position), and the distance at which steering starts
+const RUN_M = 1.3, RUN_INF = 3.0; // scale the runner keep-out margin with the card; steering range unchanged
 const hull2 = (pts) => {
   pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (pts.length < 3) return pts;
   const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [];
@@ -673,20 +707,309 @@ const worldHull = (grp, yMax = 1e9, skip = null) => {   // visible meshes only; 
   grp.traverseVisible((o) => { if (!sk.has(o) && o.isMesh && o.geometry && o.geometry.attributes.position) { const a = o.geometry.attributes.position; for (let k = 0; k < a.count; k++) { v.fromBufferAttribute(a, k).applyMatrix4(o.matrixWorld); if (v.y <= yMax) pts.push([v.x, v.z]); } } });
   return hull2(pts);
 };
+// ---------- R14 shared fire contact, projected paper silhouettes and vehicle safety ----------
+const R14_CLEAR = 3.0, R14_SHADOW_Y = 0.22, R14_RUN_RADIUS = 1.30, R14_VEH_GAP = 0.10;
+const R14_HAZ = { ground: [], flame: [], beam: [], beamTriangles: [], previous: new Map(), clearAt: 0, tt: 0, cyc: 0, active: false };
+const r14Rect = (x,z,yaw,hw,z0,z1) => {
+  const c=Math.cos(yaw),s=Math.sin(yaw);
+  return [[-hw,z0],[hw,z0],[hw,z1],[-hw,z1]].map(([a,b])=>[x+a*c+b*s,z-a*s+b*c]);
+};
+const r14TankPoly = (r,x=r.x,z=r.z,yaw=r.yaw) => {
+  const a=tkAim(x,z,yaw,[]);
+  return hull2(r14Rect(x,z,yaw,1.25+TK_BODY_PAD,-2.1-TK_BODY_PAD,1.3+TK_BODY_PAD)
+    .concat(r14Rect(a[0],a[1],a[2],0.75+TK_BODY_PAD,-0.85-TK_BODY_PAD,0.85+TK_BODY_PAD),
+      r14Rect(a[0],a[1],a[2],0.15+TK_GUN_PAD,-TK_TIP-TK_GUN_PAD,TK_GUN_PAD)));
+};
+const r14CarPoly = (x,z,yaw) => r14Rect(x,z,yaw,CAR_HW+CAR_PAD,-CAR_HL-CAR_PAD,1.74+CAR_PAD);
+const r14Bounds = p => {
+  let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
+  for(const [x,z] of p) { x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z); }
+  return {x0,x1,z0,z1};
+};
+// Positive = minimum Euclidean projected clearance; nonpositive = contact/overlap of convex envelopes.
+const r14Gap = (a,b) => {
+  if (!a.length || !b.length) return Infinity;
+  let separated=false, penetration=Infinity;
+  const axes=[[1,0],[0,1]];
+  for(const p of [a,b]) for(let i=0;i<p.length;i++) {const q=p[i],r=p[(i+1)%p.length],dx=r[0]-q[0],dz=r[1]-q[1],L=Math.hypot(dx,dz); if(L>1e-9) axes.push([-dz/L,dx/L]);}
+  for(const [nx,nz] of axes) {
+    let al=Infinity,ah=-Infinity,bl=Infinity,bh=-Infinity;
+    for(const p of a){const v=p[0]*nx+p[1]*nz;al=Math.min(al,v);ah=Math.max(ah,v);}
+    for(const p of b){const v=p[0]*nx+p[1]*nz;bl=Math.min(bl,v);bh=Math.max(bh,v);}
+    const d=Math.max(bl-ah,al-bh); if(d>0) separated=true; else penetration=Math.min(penetration,-d);
+  }
+  if(!separated) return -penetration;
+  let d=Infinity; const o=[0,0,0];
+  for(const [p,q] of [[a,b],[b,a]]) for(const v of p) {polyNear(q,v[0],v[1],o);d=Math.min(d,Math.abs(o[0]));}
+  return d;
+};
+const r14Near = (a,b,margin=0) => {
+  if(!a.length||!b.length) return false;
+  const A=r14Bounds(a),B=r14Bounds(b);
+  if(A.x1+margin<B.x0||B.x1+margin<A.x0||A.z1+margin<B.z0||B.z1+margin<A.z0) return false;
+  return r14Gap(a,b)<=margin;
+};
+// Walk actual indexed or unindexed triangles, with current world transforms, rather than invented proxy art.
+const r14Triangles = (root,skip=[],y0=-Infinity,y1=Infinity) => {
+  root.updateWorldMatrix(true,true);
+  const excluded=new Set();for(const s of skip) if(s) s.traverse(o=>excluded.add(o));
+  const out=[],v=new THREE.Vector3();
+  root.traverseVisible(o=>{
+    const a=o.geometry && o.geometry.attributes.position;if(excluded.has(o)||!o.isMesh||!a)return;
+    // Reject meshes wholly above/below the queried height before transforming their vertices.
+    if(Number.isFinite(y0)||Number.isFinite(y1)){
+      if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();const b=o.geometry.boundingBox,e=o.matrixWorld.elements;
+      if(b){const lo=e[13]+Math.min(e[1]*b.min.x,e[1]*b.max.x)+Math.min(e[5]*b.min.y,e[5]*b.max.y)+Math.min(e[9]*b.min.z,e[9]*b.max.z),hi=e[13]+Math.max(e[1]*b.min.x,e[1]*b.max.x)+Math.max(e[5]*b.min.y,e[5]*b.max.y)+Math.max(e[9]*b.min.z,e[9]*b.max.z);if(hi<y0||lo>y1)return;}
+    }
+    const vertices=Array.from({length:a.count},(_,i)=>{v.fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld);return [v.x,v.y,v.z];});
+    const ix=o.geometry.index,n=ix?ix.count:a.count;
+    for(let i=0;i+2<n;i+=3){const p=vertices[ix?ix.getX(i):i],q=vertices[ix?ix.getX(i+1):i+1],r=vertices[ix?ix.getX(i+2):i+2];if(p&&q&&r)out.push([p,q,r]);}
+  });return out;
+};
+const r14ClipY = (p,y,above) => {
+  if(!p.length)return p;const out=[];let a=p[p.length-1],inside=above?a[1]>=y:a[1]<=y;
+  for(const b of p){const bi=above?b[1]>=y:b[1]<=y;if(bi!==inside){const k=(y-a[1])/(b[1]-a[1]);out.push([a[0]+k*(b[0]-a[0]),y,a[2]+k*(b[2]-a[2])]);}if(bi)out.push(b);a=b;inside=bi;}
+  return out;
+};
+const r14SlabTriangles = (triangles,y0,y1) => {
+  const pts=[];for(const t of triangles){if(t.every(v=>v[1]<y0)||t.every(v=>v[1]>y1))continue;for(const v of r14ClipY(r14ClipY(t,y0,true),y1,false))pts.push([v[0],v[2]]);}
+  return pts.length?hull2(pts):[];
+};
+const r14Slab = (root,y0,y1,skip=[]) => r14SlabTriangles(r14Triangles(root,skip,y0,y1),y0,y1);
+const r14ClearHazards = () => { R14_HAZ.ground=[];R14_HAZ.flame=[];R14_HAZ.beam=[];R14_HAZ.beamTriangles=[];R14_HAZ.previous.clear();R14_HAZ.active=false; };
+const r14UpdateHazards = (live,tt,cyc,fireEnd) => {
+  const A=R14_HAZ; A.tt=tt;A.cyc=cyc;A.clearAt=tt-cyc+fireEnd+R14_CLEAR;
+  if(!live){r14ClearHazards();return;}
+  A.ground=[];A.flame=[];A.beam=[];A.beamTriangles=[];
+  const next=new Map();
+  // Convex coverage of each *visible* paper fire, conservatively swept between adjacent animation frames.
+  const swept=(key,p)=>{if(!p.length)return [];const old=A.previous.get(key);next.set(key,p);return old?hull2(old.concat(p)):p;};
+  for(const f of anim.spread||[]) if(f.visible){const p=swept(f,worldHull(f));if(p.length)A.ground.push(p);}
+  for(const f of [...anim.groundFires,...anim.trailFires]) if(f.visible){const p=swept(f,worldHull(f));if(p.length){A.ground.push(p);A.flame.push(p);}}
+  if(anim.beam&&anim.beam.visible){
+    A.beamTriangles=r14Triangles(anim.beam);
+    A.beam=swept(anim.beam,r14SlabTriangles(A.beamTriangles,-0.1,2.1));
+  }
+  A.previous=next;A.active=!!(A.ground.length||A.beam.length||A.beamTriangles.length);
+};
+const r14PointHit = (x,z,y0,y1,radius=0,airborne=false) => {
+  const A=R14_HAZ;if(!A.active)return false;
+  const q=[0,0,0];
+  const hit=p=>{if(!p.length)return false;polyNear(p,x,z,q);return q[0]<=radius;};
+  // Spread is a ground-plane fire. Upright ground flames may also contact a falling card near the ground.
+  if(!airborne || y0<=0.30) {if(A.ground.some(hit))return true;}
+  else if(y0<=3.6 && A.flame.some(hit))return true;
+  if(!airborne)return hit(A.beam);
+  return hit(r14SlabTriangles(A.beamTriangles,y0,y1));
+};
+const r14PolyHit = p => R14_HAZ.active && (R14_HAZ.ground.some(q=>r14Near(p,q)) || r14Near(p,R14_HAZ.beam));
+const r14ContactPoly=(v,model)=>R14_HAZ.active&&v.h.group.visible?hull2(model.concat(worldHull(v.h.group,Infinity,anim.flashes))):model;
+const r14ShadowMaterial = new THREE.MeshBasicMaterial({color:'#1d1914',side:THREE.DoubleSide});
+const r14Shadow = (g,person=false) => {
+  const pos=[],yaw=g.rotation.y,base=g.position.y;
+  for(const t of r14Triangles(g,anim.flashes))for(const v of t){const h=person?v[1]-base:0;pos.push(v[0]+Math.sin(yaw)*h,R14_SHADOW_Y,v[2]+Math.cos(yaw)*h);}
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  const m=new THREE.Mesh(geo,r14ShadowMaterial);m.castShadow=m.receiveShadow=false;m.renderOrder=3;H.scene.add(m);return m;
+};
+const r14Vehicles = () => [...anim.tankRig,...anim.cars,...(anim.parkedCars||[]),...(anim.staticPeople||[])];
+const r14RemoveShadow = v => {const s=v.dead&&v.dead.shadow;if(s){H.scene.remove(s);s.geometry.dispose();v.dead.shadow=null;}};
+const r14Burn = (v,tt) => {
+  if(v.dead || !v.h.group.visible)return;
+  v.dead={clearAt:R14_HAZ.clearAt,born:tt,x:v.h.group.position.x,z:v.h.group.position.z,shadow:r14Shadow(v.h.group,v.kind==='person')};
+  v.h.group.visible=false;
+  if(v.zone)v.flashT=-9;
+};
+// Conservative bounds of the existing 0.88-wide, 1.47-high card, including the actual roll and scale.
+const r14ActorBounds = (roll,sc) => {const c=Math.cos(roll),s=Math.sin(roll),k=sc*RUN_SCALE;let lo=Infinity,hi=-Infinity,r=0;for(const x of [-0.44,0.44])for(const y of [0,1.47]){r=Math.max(r,Math.abs(k*(x*c-y*s)));const v=k*(x*s+y*c);lo=Math.min(lo,v);hi=Math.max(hi,v);}return {lo,hi,r};};
+const r14RunnerDeath = (x,z,sc,tt) => ({x,z,sc,yaw:Math.atan2(H.camera.position.x-x,H.camera.position.z-z),born:tt,clearAt:R14_HAZ.clearAt});
+const r14Smoke = (i,d,tt) => {
+  const b=anim.burnAt&&anim.burnAt[i];if(!b)return;
+  if(!d){b.ramp=0;b.object.rotation.x=Math.PI;return;}
+  const age=tt-d.born;b.object.position.set(d.x,0.3,d.z);b.object.rotation.x=0;
+  b.ramp=ss3(0.2,0.8,age)*(1-ss3(3.4,4.6,age));
+};
+const r14ParkedPoly = p => {
+  if(p.poly)return p.poly;const g=p.h.group;
+  if(!g.visible)return r14CarPoly(g.position.x,g.position.z,g.rotation.y);
+  const a=worldHull(g);if((p.h.p??0)>0.995)p.poly=a;return a.length?a:r14CarPoly(g.position.x,g.position.z,g.rotation.y);
+};
+let r14Fixed=null;
+const r14ResetDeaths = (full) => {
+  for(const v of r14Vehicles()) {
+    r14RemoveShadow(v);v.dead=null;v.h.group.visible=true;
+    if(full&&v.v!==undefined){v.x=undefined;v.waiting=false;v.finished=false;v.route=null;v.routeT=-9;v.h.group.position.x=v.x0;v.h.group.position.z=v.laneZ;v.h.group.rotation.y=Math.sign(v.v)*Math.PI/2;}
+    else if(v.v!==undefined){v.route=null;v.routeT=-9;if(v.waiting||v.finished||(R14_TRAFFIC.shared&&Math.sign(v.v)!==R14_TRAFFIC.dir))v.h.group.visible=false;}
+    if(full&&v.kind==='parked')v.poly=null;
+  }
+  if(full){r14Fixed=null;R14_TRAFFIC.initialized=false;R14_TRAFFIC.dir=1;R14_TRAFFIC.batch=0;}
+  for(const b of anim.burnAt||[]){b.ramp=0;b.object.rotation.x=Math.PI;}
+};
+const r14SetTank = r => {
+  const g=r.h.group;g.position.x=r.x;g.position.z=r.z;g.rotation.y=r.yaw;tkAim(r.x,r.z,r.yaw,r.aim);
+  r.tip[0]=r.aim[3];r.tip[2]=r.aim[4];r.h.tg.rotation.y=tkWrap(r.aim[2]-r.yaw);
+};
+const r14SetCar = (c,x,z,yaw) => {c.x=x;c.z=z;c.yaw=yaw;const g=c.h.group;g.position.x=x;g.position.z=z;g.rotation.y=yaw;};
+const r14LiveCars = () => anim.cars.filter(c=>!c.dead&&!c.waiting&&c.h.group.visible);
+const r14CarCurrent = c => {const g=c.h.group;return r14CarPoly(g.position.x,g.position.z,g.rotation.y);};
+const r14LiveTanks = () => anim.tankRig.filter(r=>!r.dead&&r.h.group.visible);
+const r14ParkedLive = () => (anim.parkedCars||[]).filter(p=>!p.dead&&p.h.group.visible);
+const r14VehiclePolys = except => [...r14LiveTanks().filter(r=>r!==except).map(r=>r14TankPoly(r)),...r14LiveCars().filter(c=>c!==except).map(r14CarCurrent),...r14ParkedLive().filter(p=>p!==except).map(r14ParkedPoly)];
+const r14Free = (p,obstacles,margin=R14_VEH_GAP) => !obstacles.some(q=>r14Near(p,q,margin));
+// The conservative zone envelopes can force both nominal lanes into one corridor.
+// When that happens, use alternating one-direction batches rather than head-on deadlock.
+const R14_TRAFFIC={shared:false,initialized:false,dir:1,batch:0};
+const R14_ROUTE_X=0.5,R14_ROUTE_Z=0.2,R14_ROUTE_HORIZON=14,R14_ROUTE_REFRESH=0.75,R14_FOLLOW_GAP=5.5;
+const r14RoadPolys=()=>[...r14LiveTanks().map(r=>r14TankPoly(r)),...r14ParkedLive().map(r14ParkedPoly)];
+const r14InitTraffic=()=>{
+  if(R14_TRAFFIC.initialized)return;
+  R14_TRAFFIC.initialized=true;
+  R14_TRAFFIC.shared=false;
+  for(let x=-50;x<=50;x+=0.5){const e=lanePlan(true,x),w=lanePlan(false,x);if(e.blocked||w.blocked||w.z-e.z<OPP_GAP-1e-6){R14_TRAFFIC.shared=true;break;}}
+  R14_TRAFFIC.dir=1;R14_TRAFFIC.batch=0;
+  for(const c of anim.cars){c.finished=false;c.route=null;c.routeT=-9;if(R14_TRAFFIC.shared&&c.v<0){c.waiting=true;c.x=50;c.z=LANE_W;c.yaw=-Math.PI/2;r14SetCar(c,50,LANE_W,-Math.PI/2);c.h.group.visible=false;}}
+};
+const r14AdvanceBatch=()=>{
+  const T=R14_TRAFFIC;if(!T.shared)return;
+  const active=anim.cars.filter(c=>Math.sign(c.v)===T.dir);
+  if(!active.length||!active.every(c=>c.finished))return;
+  T.dir=-T.dir;T.batch++;
+  for(const c of anim.cars)if(Math.sign(c.v)===T.dir){c.finished=false;c.waiting=true;c.route=null;c.routeT=-9;}
+};
+// Monotone short-horizon lattice. Each edge is checked as a swept, yawed car footprint against
+// current tanks and parked cars. This is planning only; the live step below checks ALL vehicles again.
+const r14RoadRoute=(c,road)=>{
+  const dir=Math.sign(c.v),startX=c.x,startZ=c.z,end=dir>0?50:-50;
+  const layers=Math.min(Math.ceil(Math.abs(end-startX)/R14_ROUTE_X),Math.round(R14_ROUTE_HORIZON/R14_ROUTE_X));
+  if(layers<=0)return [[startX,startZ]];
+  const loX=Math.min(startX,startX+dir*R14_ROUTE_HORIZON)-4,hiX=Math.max(startX,startX+dir*R14_ROUTE_HORIZON)+4;
+  const obstacles=road.map(p=>({p,b:r14Bounds(p)})).filter(o=>o.b.x1>=loX&&o.b.x0<=hiX&&o.b.z1>=ROAD_LO-3&&o.b.z0<=ROAD_HI+3);
+  const safe=p=>{const a=r14Bounds(p);for(const o of obstacles){const b=o.b;if(a.x1+R14_VEH_GAP<b.x0||b.x1+R14_VEH_GAP<a.x0||a.z1+R14_VEH_GAP<b.z0||b.z1+R14_VEH_GAP<a.z0)continue;if(r14Gap(p,o.p)<=R14_VEH_GAP)return false;}return true;};
+  // Fast path for long clear stretches; no lattice allocation away from obstacles.
+  const preferred=c.v>0?LANE_E:LANE_W;
+  if(!obstacles.length){const x=startX+dir*Math.min(R14_ROUTE_HORIZON,Math.abs(end-startX)),z=Math.max(ROAD_LO,Math.min(ROAD_HI,startZ+Math.max(-0.4*Math.abs(x-startX),Math.min(0.4*Math.abs(x-startX),preferred-startZ))));return [[startX,startZ],[x,z]];}
+  let prev=[{x:startX,z:startZ,yaw:c.yaw,s:null,cost:0,parent:null,p:r14CarPoly(startX,startZ,c.yaw)}],best=prev[0];
+  const bounds=obstacles.map(o=>o.b);
+  for(let k=1;k<=layers;k++){
+    const x=dir>0?Math.min(end,startX+k*R14_ROUTE_X):Math.max(end,startX-k*R14_ROUTE_X),next=new Map();
+    const plan=laneOwn(c.v>0,x,bounds),wish=plan.blocked?preferred:plan.z;
+    for(const a of prev)for(const slope of [-1,0,1]){
+      if(a.s!==null&&Math.abs(slope-a.s)>1)continue;
+      const dx=Math.abs(x-a.x),z=a.z+slope*R14_ROUTE_Z*dx/R14_ROUTE_X;
+      if(z<ROAD_LO-1e-8||z>ROAD_HI+1e-8)continue;
+      const yaw=Math.atan2(x-a.x,z-a.z),key=Math.round((z-startZ)/R14_ROUTE_Z)+':'+slope;
+      const cost=a.cost+0.035*Math.abs(z-wish)+0.025*Math.abs(slope)+0.04*(a.s===null?0:Math.abs(slope-a.s));
+      const prior=next.get(key);if(prior&&prior.cost<=cost)continue;
+      const p=r14CarPoly(x,z,yaw);if(!safe(hull2(a.p.concat(p))))continue;
+      next.set(key,{x,z,yaw,s:slope,cost,parent:a,p});
+    }
+    if(!next.size)break;
+    prev=[...next.values()];best=prev.reduce((a,b)=>a.cost<=b.cost?a:b);
+  }
+  const out=[];for(let a=best;a;a=a.parent)out.push([a.x,a.z]);return out.reverse();
+};
+const r14RouteTarget=(c,x,tt,road)=>{
+  if(!c.route||tt-c.routeT>=R14_ROUTE_REFRESH){c.route=r14RoadRoute(c,road);c.routeT=tt;}
+  const dir=Math.sign(c.v),p=c.route;
+  for(let i=1;i<p.length;i++)if(dir*(x-p[i][0])<=1e-8&&dir*(x-p[i-1][0])>=-1e-8){const a=p[i-1],b=p[i],k=(x-a[0])/(b[0]-a[0]);return a[1]+(b[1]-a[1])*k;}
+  return null;
+};
+const r14FixedTankPolys = () => {
+  if(r14Fixed)return r14Fixed;
+  const parked=new Set((anim.parkedCars||[]).map(p=>p.h)),hs=[...(anim.obst||[]),...(anim.ruins||[])].filter(h=>!parked.has(h));
+  const ps=hs.map(h=>r14Slab(h.group,-0.1,2.0)).filter(p=>p.length);
+  if(hs.every(h=>(h.p??0)>0.995))r14Fixed=ps;
+  return ps;
+};
+const r14TankObstacles = () => {
+  const a=r14FixedTankPolys().slice();
+  if(anim.monsterH){const p=r14Slab(anim.monsterH.group,-0.1,2.0,[anim.beam,anim.roar,...(anim.rings||[])]);if(p.length)a.push(p);}
+  if(anim.truck&&anim.truck.h.group.visible){const g=anim.truck.h.group;a.push(r14Rect(g.position.x,g.position.z,g.rotation.y,1.4,-3.45,3.25));}
+  return a;
+};
+const r14TryTankRevive = (r,tt,solids) => {
+  if(!r.dead || tt<r.dead.clearAt)return false;
+  r14RemoveShadow(r);
+  const others=solids.concat(r14VehiclePolys(r));
+  for(const [x,z,yaw] of [[r.x,r.z,r.yaw],r.home]){
+    const p=r14TankPoly(r,x,z,yaw);if(r14PolyHit(p)||!r14Free(p,others))continue;
+    r.x=x;r.z=z;r.yaw=yaw;r.tx=x;r.tz=z;r.state='wait';r.wait=0.4;r.flashT=-9;r.dead=null;r.h.group.visible=true;r14SetTank(r);
+    const m=anim.loopShells.find(m=>m.ti===anim.tankRig.indexOf(r));if(m)m.nextT=tt+m.period*(0.85+0.3*jhash(m.ti*91+m.n+1,7));
+    return true;
+  }return false;
+};
+const r14CarPose = (c,x,z) => {
+  const east=c.v>0,dir=Math.sign(c.v),slope=(laneZ(east,x+0.3)-laneZ(east,x-0.3))/0.6;
+  return [x,z,Math.atan2(dir,dir*slope)];
+};
+const r14TryCarSpawn = (c,entry,obstacles) => {
+  const east=c.v>0,z0=laneZ(east,entry),yaw=Math.sign(c.v)*Math.PI/2;
+  for(const z of [z0,east?LANE_E:LANE_W,ROAD_LO,ROAD_HI]){
+    const p=r14CarPoly(entry,z,yaw);if(r14PolyHit(p)||!r14Free(p,obstacles))continue;
+    c.waiting=false;c.dead=null;c.route=null;c.routeT=-9;c.h.group.visible=true;r14SetCar(c,entry,z,yaw);return true;
+  }return false;
+};
+const r14UpdateVehicles = (tt,dt) => {
+  r14InitTraffic();
+  // First resolve the new fire at *existing* poses, before anyone can move out of it.
+  for(const r of anim.tankRig)if(r.dead){if(r.dead.shadow)r.dead.shadow.visible=tt<r.dead.clearAt;}else if(r14PolyHit(r14ContactPoly(r,r14TankPoly(r))))r14Burn(r,tt);
+  for(const c of r14LiveCars())if(r14PolyHit(r14ContactPoly(c,r14CarCurrent(c))))r14Burn(c,tt);
+  for(const p of [...(anim.parkedCars||[]),...(anim.staticPeople||[])]){
+    if(p.dead){if(p.dead.shadow)p.dead.shadow.visible=tt<p.dead.clearAt;}
+    else if(p.kind==='parked'?r14PolyHit(r14ContactPoly(p,r14ParkedPoly(p))):(r14PointHit(p.h.group.position.x,p.h.group.position.z,0,0.8,0.45)||(R14_HAZ.active&&r14PolyHit(worldHull(p.h.group)))))r14Burn(p,tt);
+  }
+  const fixed=r14TankObstacles();
+  // Tanks cannot advance into a stopped car. Their convex swept hull includes the aimed turret/barrel.
+  for(const r of anim.tankRig){
+    if(r.dead){r14TryTankRevive(r,tt,fixed);continue;}
+    const old=[r.x,r.z,r.yaw],p0=r14TankPoly(r),fire0=r14ContactPoly(r,p0);roamStep(r,dt);
+    const p1=r14TankPoly(r),sweep=hull2(p0.concat(p1));
+    if(!r14Free(sweep,fixed.concat(r14VehiclePolys(r)))){[r.x,r.z,r.yaw]=old;r.tx=r.x;r.tz=r.z;r.state='wait';r.wait=0.4;}
+    r14SetTank(r);if(R14_HAZ.active&&r14PolyHit(hull2(fire0.concat(r14ContactPoly(r,r14TankPoly(r))))))r14Burn(r,tt);
+  }
+  for(const p of [...(anim.parkedCars||[]),...(anim.staticPeople||[])])if(p.dead&&tt>=p.dead.clearAt){
+    r14RemoveShadow(p);const g=p.h.group;
+    const safe=p.kind==='parked'?!r14PolyHit(r14ParkedPoly(p))&&r14Free(r14ParkedPoly(p),r14VehiclePolys(p)):!r14PointHit(g.position.x,g.position.z,0,0.8,0.45);
+    if(safe){p.dead=null;g.visible=true;}
+  }
+  r14AdvanceBatch();
+  const road=r14RoadPolys();
+  const cars=anim.cars.slice().sort((a,b)=>Math.sign(a.v)===Math.sign(b.v)?Math.sign(a.v)*((b.x??b.x0)-(a.x??a.x0)):b.v-a.v);
+  for(const c of cars){
+    const east=c.v>0,entry=east?-50:50,others=r14VehiclePolys(c);
+    if(c.dead){if(tt<c.dead.clearAt){if(c.dead.shadow)c.dead.shadow.visible=true;continue;}r14RemoveShadow(c);c.waiting=true;}
+    if(R14_TRAFFIC.shared&&(Math.sign(c.v)!==R14_TRAFFIC.dir||c.finished))continue;
+    if(c.x===undefined&&!c.dead&&!c.waiting){
+      const pose=r14CarPose(c,c.x0,laneOwn(east,c.x0,road.map(r14Bounds)).z);
+      if(r14Free(r14CarPoly(...pose),others)&&!r14PolyHit(r14CarPoly(...pose))){r14SetCar(c,...pose);}
+      else {c.waiting=true;c.h.group.visible=false;}
+    }
+    if(c.waiting){if(r14LiveCars().some(o=>o!==c&&Math.sign(o.v)===Math.sign(c.v)&&Math.abs((o.x??o.x0)-entry)<R14_FOLLOW_GAP))continue;if(!r14TryCarSpawn(c,entry,others))continue;}
+    const x=c.x+c.v*dt;
+    if(r14LiveCars().some(o=>o!==c&&Math.sign(o.v)===Math.sign(c.v)&&Math.sign(c.v)*((o.x??o.x0)-c.x)>0&&Math.sign(c.v)*((o.x??o.x0)-x)<R14_FOLLOW_GAP))continue;
+    if(x>50||x< -50){c.waiting=true;c.h.group.visible=false;c.route=null;if(R14_TRAFFIC.shared)c.finished=true;else r14TryCarSpawn(c,entry,others);continue;}
+    if(dt<=0)continue;
+    const old=r14CarCurrent(c),fire0=r14ContactPoly(c,old),zTarget=r14RouteTarget(c,x,tt,road);
+    if(zTarget===null)continue; // no safe route even in the live geometry: wait and replan
+    const z=Math.max(ROAD_LO,Math.min(ROAD_HI,zTarget)),yaw=Math.atan2(x-c.x,z-c.z),p=r14CarPoly(x,z,yaw),sweep=hull2(old.concat(p));
+    if(!r14Free(sweep,others))continue; // includes same-direction following distance and live tank moves
+    r14SetCar(c,x,z,yaw);if(R14_HAZ.active&&r14PolyHit(hull2(fire0.concat(r14ContactPoly(c,p)))))r14Burn(c,tt);
+  }
+  for(const v of r14Vehicles())if(v.burnSlot!==undefined)r14Smoke(v.burnSlot,v.dead&&tt<v.dead.clearAt?v.dead:null,tt);
+};
 anim.runners = null;
 {
   const shp = (pts) => new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
   const headPts = []; for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; headPts.push([Math.cos(a) * 0.17, 1.30 + Math.sin(a) * 0.17]); }
   const bodyPts = [[-0.10, 0.72], [-0.34, 0], [-0.20, 0], [-0.02, 0.48], [0.16, 0], [0.30, 0], [0.10, 0.72], [0.13, 1.02], [0.44, 1.34], [0.36, 1.42], [0.08, 1.16], [-0.08, 1.16], [-0.36, 1.42], [-0.44, 1.34], [-0.13, 1.02]];   // arms thrown up, legs apart: one outline
-  const N = RUN_N, im = new THREE.InstancedMesh(new THREE.ShapeGeometry([shp(bodyPts), shp(headPts)]), new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }), N + 1 + RUN_CORP);   // instances: 0..N-1 runners, N the jumper, N+1.. the scorched bodies. The colour is per instance (ochre #8c7350, scorched #1d1914); round 11: the old #ffb02e glared
+  const N = RUN_N, im = new THREE.InstancedMesh(new THREE.ShapeGeometry([shp(bodyPts), shp(headPts)]), new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }), N + 1); // each identity owns its live OR black instance
   im.frustumCulled = false; im.visible = false; im.castShadow = false; im.receiveShadow = false; H.scene.add(im);
   const COL_RUN = new THREE.Color('#8c7350'), COL_CHAR = new THREE.Color('#1d1914');
-  for (let i = 0; i < N + 1 + RUN_CORP; i++) im.setColorAt(i, COL_RUN);
+  for (let i = 0; i <= N; i++) im.setColorAt(i, COL_RUN);
   anim.runners = { COL_RUN, COL_CHAR, corp: [], slots: Array(RUN_CORP).fill(false), lastBurn: -9, resp: 0, fires: [], carPolys: [], carInfo: [], tkPolys: [], im, N, ag: [], obs: null, mon: null, monT: -9, acc: 0, started: false, ph: Array.from({ length: N }, (_, i) => (i * 2.399) % 6.283), sc: Array.from({ length: N }, (_, i) => 0.88 + 0.12 * ((i * 0.618) % 1)) };
 }
 const _ro = [0, 0, 0];
 const runnerNear = (R, x, z) => { let m = 1e9; for (const o of R.obs) { polyNear(o.poly, x, z, _ro); if (_ro[0] < m) m = _ro[0]; } if (R.mon) { polyNear(R.mon, x, z, _ro); if (_ro[0] < m) m = _ro[0]; } return m; };
-const runnerStatics = (R) => { const L = R.obs.slice(); if (R.mon) L.push({ poly: R.mon }); if (R.truckPoly) L.push({ poly: R.truckPoly }); for (const q of R.tkPolys) L.push({ poly: q }); return L; };   // goals and spawn points are chosen against these
+const runnerStatics = (R) => { const L = R.obs.slice(); if (R.mon) L.push({ poly: R.mon }); if (R.truckPoly) L.push({ poly: R.truckPoly }); for (const q of R.tkPolys) L.push({ poly: q }); for (const p of anim.parkedCars || []) if (!p.dead && p.h.group.visible) L.push({ poly: r14ParkedPoly(p) }); return L; };
 const runnerSolids = (R) => { const L = runnerStatics(R); R.carPolys.forEach((q, i) => L.push({ poly: q, k: 2.2, inf: 5.5, ci: R.carInfo[i] })); return L; };   // steering also dodges the five driving cars (round 11), each as its body plus a 3.4 lead in its direction of travel
 const runnerFree = (R, x, z, margin) => { for (const o of runnerStatics(R)) { polyNear(o.poly, x, z, _ro); if (_ro[0] < margin) return false; } return true; };
 const runnerGoal = (R, a) => {   // a random free point to run to (at least 10 away) with a clear straight line to it, so nobody is sent into a dead-end slot between two walls
@@ -702,25 +1025,26 @@ const runnerGoal = (R, a) => {   // a random free point to run to (at least 10 a
 };
 const runnerNew = (R, i, first) => {   // a runner at a free spot (a replacement: away from the fires too), heading anywhere, with a destination
   const a = { rng: P2.rng(4300 + i + 97 * R.resp), x: 0, z: 0, hx: 1, hz: 0, v: RUN_V0 + RUN_VR * ((i * 0.37 + R.resp * 0.21) % 1), gx: 0, gz: 0, px: 0, pz: 0, pt: 0, born: first ? -9 : R.t }, rr = first ? R.rr : a.rng;
+  let found = false;
   for (let k = 0; k < 80; k++) {
     const inV = rr() < RUN_P; a.x = inV ? RUN_VIEW.x0 + rr() * (RUN_VIEW.x1 - RUN_VIEW.x0) : RUN_B.x0 + 2 + rr() * (RUN_B.x1 - RUN_B.x0 - 4); a.z = inV ? RUN_VIEW.z0 + rr() * (RUN_VIEW.z1 - RUN_VIEW.z0) : RUN_B.z0 + 2 + rr() * (RUN_B.z1 - RUN_B.z0 - 4);
-    if (!runnerFree(R, a.x, a.z, RUN_M + 0.5)) continue; let ok = true; for (const q of R.carPolys) { polyNear(q, a.x, a.z, _ro); if (_ro[0] < RUN_M + 2.5) ok = false; } for (const f of R.fires) if (Math.hypot(a.x - f[0], a.z - f[1]) < f[2] + 3) ok = false; if (ok) break;
+    if (!runnerFree(R, a.x, a.z, RUN_M + 0.5)) continue;
+    let ok = !r14PointHit(a.x, a.z, 0, 2.0, 1.5); for (const q of R.carPolys) { polyNear(q, a.x, a.z, _ro); if (_ro[0] < RUN_M + 2.5) ok = false; }
+    if (ok) { found = true; break; }
   }
-  const ang = rr() * 6.283; a.hx = Math.cos(ang); a.hz = Math.sin(ang); a.px = a.x; a.pz = a.z; runnerGoal(R, a); return a;
+  if (!found) return null; // do not spawn in the last rejected sample; retry later
+  const ang = rr() * 6.283; a.hx = Math.cos(ang); a.hz = Math.sin(ang); a.px = a.x; a.pz = a.z; a.gx = a.x; a.gz = a.z; runnerGoal(R, a); return a;
 };
 const runnerInit = (R) => {
-  R.ag = []; R.rr = P2.rng(4201); R.corp.length = 0; R.slots.fill(false); R.lastBurn = -9; R.resp = 0; R.t = 0; R.acc = 0; R.clearT = 0; R.disc = null; R.wasBeam = false;
+  R.ag = []; R.rr = P2.rng(4201); R.resp = 0; R.t = 0; R.acc = 0; R.jumperDead = null; R.skipJump = -1;
   for (let i = 0; i < R.N; i++) R.ag.push(runnerNew(R, i, true));
-  for (let s = 0; s < RUN_CORP; s++) R.im.setMatrixAt(R.N + 1 + s, _rm0);
+  for (let i = 0; i <= R.N; i++) { R.im.setMatrixAt(i, _rm0); R.im.setColorAt(i, R.COL_RUN); }
   for (const b of anim.burnAt || []) { b.ramp = 0; b.object.rotation.x = Math.PI; }
-};
-const runnerBurn = (R, i) => {   // a runner standing in the breath's fire: it becomes a scorched body (see the driver) and a fresh runner takes its place elsewhere, so the head-count stays N
-  const a = R.ag[i], slot = R.slots.indexOf(false), cam = H.camera.position; R.slots[slot] = true;
-  R.corp.push({ x: a.x, z: a.z, t: R.t, slot, yaw: Math.atan2(cam.x - a.x, cam.z - a.z) }); R.lastBurn = R.t; R.resp++; R.ag[i] = runnerNew(R, i, false);
 };
 const runnerStep = (R, dt) => {   // one fixed sim step: steer toward the goal, bend away from solids (and slide along them), then hard-project out of the keep-out margin
   const solids = runnerSolids(R);
   for (const a of R.ag) {
+    if (!a || a.dead) continue;
     let dx = a.gx - a.x, dz = a.gz - a.z; const dl = Math.hypot(dx, dz); if (dl < 1.2) { runnerGoal(R, a); dx = a.gx - a.x; dz = a.gz - a.z; }
     const dn = Math.hypot(dx, dz) || 1; dx /= dn; dz /= dn;
     let sx = 0, sz = 0;
@@ -740,12 +1064,6 @@ const runnerStep = (R, dt) => {   // one fixed sim step: steer toward the goal, 
     a.pt += dt; if (a.pt > 1.4) { if (Math.hypot(a.x - a.px, a.z - a.pz) < 1.5) { runnerGoal(R, a); a.hx = -a.hx * 0.3 + dx * 0.7; a.hz = -a.hz * 0.3 + dz * 0.7; } a.px = a.x; a.pz = a.z; a.pt = 0; }   // not getting anywhere (a pocket between solids): pick a new goal
   }
   R.t += dt;
-  if ((R.fires.length || R.disc) && R.t - R.lastBurn > 1.2 && R.corp.length < RUN_CORP) for (let i = 0; i < R.ag.length; i++) {   // round 13: caught by the BREATH itself, at the moment it lands - inside the landing disc's ellipse, or in a ground/trail fire (a disc of 2.0 x that fire's size round its centre). Both lists only exist while the jet is on (the driver empties them otherwise), so nobody dies from yesterday's embers any more
-    const a = R.ag[i]; if (R.t - a.born < 0.8) continue; let hit = false;
-    if (R.disc) { const ex = (a.x - R.disc[0]) / R.disc[2], ez = (a.z - R.disc[1]) / R.disc[3]; if (ex * ex + ez * ez < 1) hit = true; }
-    if (!hit) for (const f of R.fires) if (Math.hypot(a.x - f[0], a.z - f[1]) < f[2]) hit = true;
-    if (hit) { runnerBurn(R, i); break; }
-  }
 };
 const _rc = new THREE.Color(), _rm0 = new THREE.Matrix4().makeScale(0, 0, 0), _rX = new THREE.Vector3(1, 0, 0), _rm = new THREE.Matrix4(), _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _rv = new THREE.Vector3(), _rsc = new THREE.Vector3(), _rY = new THREE.Vector3(0, 1, 0), _rZ = new THREE.Vector3(0, 0, 1);
 // the jumper: every ~7 s one of three tall towers (front faces: burning tower (-24,-18), right tower (36,-4), left tower (-36,-6)) drops a figure from a window
@@ -762,12 +1080,12 @@ const jhash = (k, m) => { const v = Math.sin(k * 127.1 + m * 311.7) * 43758.5453
 // and stops the projectile MODEL short by its tip length (GPT R02-2: the tip, not the origin, is
 // what must touch the surface - missile tip 2.9*0.8=2.32, shell tip 1.25*0.85=1.06).
 const _ray = new THREE.Raycaster(); let _solids = null;
-const meshHit = (from, aim) => {
+const meshHit = (from, aim, fallback = true) => {
   if (!_solids) { const skip = new Set([anim.beam, anim.roar, ...(anim.rings || [])]); _solids = [];
     const walk = (o) => { if (skip.has(o)) return; if (o.isMesh) _solids.push(o); o.children.forEach(walk); }; walk(monster); }
   const dir = aim.clone().sub(from).normalize(); monster.updateWorldMatrix(true, true); _ray.set(from, dir);
   const h = _ray.intersectObjects(_solids, false)[0];
-  return h ? h.point.clone() : aim.clone();
+  return h ? h.point.clone() : fallback ? aim.clone() : null;
 };
 const makeExplosion = (s = 1, seed = 500) => {
   const g = new THREE.Group();
@@ -977,7 +1295,8 @@ if (!flags.TEST) {
   const gFires = [...anim.groundFires, ...anim.trailFires];
   const gMarks = gFires.map(() => { const o = new THREE.Object3D(); H.scene.add(o); return o; });
   const gAt = gMarks.map((o) => ({ object: o, offset: [0, 0, 0], ramp: 0 }));   /* round 7d: each emitter carries its OWN smoke ramp (set per frame from that fire's ignition time) */
-  anim.burnAt = Array.from({ length: RUN_CORP }, () => { const o = new THREE.Object3D(); o.rotation.x = Math.PI; H.scene.add(o); return { object: o, offset: [0, 0, 0], ramp: 0 }; });   // round 11: one small smoke emitter per scorched body, riding the ground-fire puff set (no new draw call); tilted = off
+  const burnActors=r14Vehicles(); burnActors.forEach((v,i)=>{v.burnSlot=RUN_CORP+i;});
+  anim.burnAt=Array.from({length:RUN_CORP+burnActors.length},()=>{const o=new THREE.Object3D();o.rotation.x=Math.PI;H.scene.add(o);return {object:o,offset:[0,0,0],ramp:0};}); // one emitter per burnable identity, shared puff system
   gAt.push(...anim.burnAt);
   const groundPuffs = life.puffs({ at: gAt, perEmitter: 2, life: 3.2, rise: 0.55, size: [0.35, 0.8], colors: ['#5a544c', '#6a6258', '#4c4842'] });
   life.cloudShadows({ count: 3 });
@@ -990,11 +1309,17 @@ if (!flags.TEST) {
   const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
   // CYCLE (MAX round 5): one spine starts growing every 0.5 s (tail tip -> neck -> head), each takes 0.9 s (neighbours overlap), so with
   // 19 spines the charge-up runs 8.95-18.85 s; everything after it is shifted by D (= 1.5 + 6.9 extra seconds vs round 4)
-  const D = 8.4, E = 2.7, CYC = 27.1;   // round 9 (MAX): E = extra breath-sweep seconds (beam + head sweep 1.8 s measured in 7946210 -> 4.5 s); everything after the breath is shifted by E, the cycle grows 24.4 -> 27.1
+  const D = 8.4, E = 2.7, CYC = 30.6; // R14: append 3.5 s of embers; breath timing unchanged
   let animT = 0;   // animation clock: only advances while the paper world is fully standing
   let smokeClock = 0, standClock = 0, flameClock = 0, settleClock = 0;
   const landing = new THREE.Vector3(11.2, 0.05, 7.9), lastDrop = new THREE.Vector3(1e3, 0, 1e3), _lo = new THREE.Vector3(), _ld = new THREE.Vector3(); let dropIdx = 0, lastDropT = -9;   // breath landing point + burn-trail bookkeeping   // entrance-staging clocks (reset whenever the world folds)
   let lastHitT = -9;   // animT of the latest explosion ON the monster: the flinch keys off the event itself (GPT R04), not a fixed time list
+  const chargeCards = Array.from({length: 12}, (_, i) => {
+    const card = P3.makeCard([[-0.28,0],[0.8,1.3],[0.12,1.3],[1.05,3.0],[-0.8,1.05],[-0.12,1.05]], {
+      ...cardOpts(), seed: 1400 + i, paint: P => { P.fill(i % 2 ? '#a7d5ec' : '#477ca9'); P.innerShade('#284a68', {alpha: 0.35, blurPx: 3}); }
+    });
+    card.visible = false; card.traverse(o => { o.castShadow = false; }); H.scene.add(card); return card;
+  });
   H.onStep((t, dt) => {
     const openK = H.openness ?? 1, standing = openK > 0.97, fx = openK > 0.5;
     if (standing) animT += dt;
@@ -1025,20 +1350,18 @@ if (!flags.TEST) {
     if (smokePuffs) smokePuffs.ramp = smokeK;
     if (sidePuffs) sidePuffs.ramp = smokeK;
     if (targetPuffs) targetPuffs.ramp = sstep(2.5, 7.5, smokeClock);   /* round 9 (MAX): the target fire's smoke grows on its own slower clock, 5 s from 2.5 (was the shared 3.5 s from 1.0), so it has burned a while before the spray */
+    // R14 frame order: all visible flame transforms -> current hazards -> vehicle / runner contacts -> particles.
+    anim.flames.forEach((f, i) => { f.scale.set((0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3)) * flameK, (0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7)) * flameK, 1); });
+    updateBreath();
+    r14UpdateHazards(live, tt, cyc, 15.6 + D + E + 3.5);
+    if (openK < 0.5) r14ResetDeaths(false);
+    else if (!live) for (const v of r14Vehicles()) if (v.dead && v.dead.shadow) v.dead.shadow.visible = false;
     if (groundPuffs) { gFires.forEach((f, i) => {
       gMarks[i].position.set(f.position.x, 1.3, f.position.z); gMarks[i].rotation.x = f.visible && live ? 0 : Math.PI;
       const ign = i < anim.groundFires.length ? 11.2 + D : f.userData.t0;   /* breath-landing fires ignite with the fire window; sweep-trail fires at their own drop time t0 (-1 = not dropped yet) */
       gAt[i].ramp = ign < 0 ? 0 : sstep(0.4, 2.4, cyc - ign); }); }
     if (lifeGroup) lifeGroup.visible = stageSmoke;
-    if (live && stageSmoke) life.update(dt, H.target);
     (anim.clouds || []).forEach((c) => { const L = CLOUD_L[c.userData.base[1]]; c.visible = fx; c.position.x = (((c.userData.base[0] + L.v * tt + L.wrap) % (2 * L.wrap)) + 2 * L.wrap) % (2 * L.wrap) - L.wrap; });
-    for (const c of anim.cars) {
-      const raw = c.x0 + c.v * tt, cx = ((raw + 50) % 100 + 100) % 100 - 50, dir = Math.sign(c.v), east = dir > 0;
-      // R10-05: the car follows its lane's centre line z(x) (laneZ above) and yaws along the line's slope, so it swings round the tank and back without a jump
-      const z1 = laneZ(east, cx), slope = (laneZ(east, cx + 0.3) - laneZ(east, cx - 0.3)) / 0.6;
-      c.h.group.position.x = cx; c.h.group.position.z = z1; c.h.group.rotation.y = Math.atan2(dir, dir * slope);
-    }
-    for (const r of anim.tankRig) { if (standing) roamStep(r, dt); const g = r.h.group; g.position.x = r.x; g.position.z = r.z; g.rotation.y = r.yaw; tkAim(r.x, r.z, r.yaw, r.aim); r.tip[0] = r.aim[3]; r.tip[2] = r.aim[4]; if (openK > 0.97) r.h.tg.rotation.y = tkWrap(r.aim[2] - r.yaw); }   /* round 13: the free roam (zones above); round 12b kept: the turret keeps the barrel on the monster every frame, whatever the hull does */
     if (anim.truck) {   // fire engine: enters AFTER fire and smoke, parks, then sprays; stays (spraying) until the world folds
       const TR = anim.truck, g = TR.h.group, sf = anim.sideFires[0];
       if (openK > 0.5 && smokeClock < TRK.T0) { TR.latched = false; TR.sc = 0; }
@@ -1086,6 +1409,8 @@ if (!flags.TEST) {
       trkMark.rotation.x = fireK > 0.05 ? 0 : Math.PI;   // the target's smoke stops while its fire is out
       if (cc >= 0) targetPuffs.ramp = fireK <= 0.02 ? 0 : cc >= 11.0 ? sstep(11.4, 14.0, cc) : 1;   // R8-01: after a reignition the smoke re-grows on its own clock (0.4 s delay, ~2.4 s ramp), not the long-finished global smokeK
     }
+    if (standing) r14UpdateVehicles(tt, dt);
+    // Contacts are resolved before any new shell launch; airborne shells already launched may finish.
     for (const m of anim.missiles) {
       if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.cur = -1; continue; }
       let active = false;
@@ -1105,20 +1430,25 @@ if (!flags.TEST) {
       if (!fx) { m.g.visible = false; m.boom.visible = false; m.state = 0; continue; }
       const r = anim.tankRig[m.ti];
       if (m.state === 0) {
-        if (standing && r && tt >= m.nextT) {   // launch from the LIVE barrel tip, wherever the tank has roamed to; the hit is raycast now, on the monster as it stands
-          m.from.set(r.tip[0], 1.4, r.tip[2]);
-          const S = meshHit(m.from, m.aim), dir = m.aim.clone().sub(m.from).normalize();
-          m.boom.position.copy(S).addScaledVector(dir, -0.25); m.to.copy(S).addScaledVector(dir, -(0.25 + 1.0625));   // boom 0.25 proud of the surface, model stopped short by its tip (1.25 x 0.85), as the missiles
-          m.boom.rotation.y = Math.atan2(m.boom.position.x, m.boom.position.z + 3); aimAt(m.g, m.from, m.boom.position);
-          m.state = 1; m.t = 0; r.flashT = tt;
+        if (standing && r && !r.dead && tt >= m.nextT) {
+          r.h.barrel.updateWorldMatrix(true, true);
+          m.from.set(0, 2.3, 0); r.h.barrel.localToWorld(m.from);
+          m.aim.set(0, 3.3, 0); r.h.barrel.localToWorld(m.aim);
+          const dir = m.aim.clone().sub(m.from).normalize();
+          m.aim.copy(m.from).addScaledVector(dir, Math.max(1.5, Math.hypot(MON_AIM[0]-m.from.x, MON_AIM[1]-m.from.z)));
+          const hit = meshHit(m.from, m.aim, false), S = hit || m.aim; m.hit = !!hit;
+          m.n++; m.nextT = tt + m.period * (0.85 + 0.3 * jhash(m.ti * 91 + m.n, 7));
+          const distance=m.from.distanceTo(S); m.boom.position.copy(m.from).addScaledVector(dir,Math.max(0,distance-0.25)); m.to.copy(m.from).addScaledVector(dir,Math.max(0,distance-0.25-1.0625));
+          m.boom.rotation.y=Math.atan2(m.boom.position.x,m.boom.position.z+3); aimAt(m.g,m.from,m.aim);
+          m.state=1; m.t=0; r.flashT=tt; m.g.position.copy(m.from); m.g.visible=true; m.boom.visible=false;
         }
       } else if (m.state === 1) {
         m.t += dt;
         if (m.t < m.fly) { m.g.position.lerpVectors(m.from, m.to, m.t / m.fly); m.g.visible = true; m.boom.visible = false; }
-        else { m.state = 2; m.t = 0; m.g.visible = false; lastHitT = tt; }   // shell hits flinch the monster, as the old volley's did
+        else { m.state = 2; m.t = 0; m.g.visible = false; if (m.hit) lastHitT = tt; } // a true ray hit flinches the monster
       } else {
         m.t += dt; m.boom.visible = true; const k = Math.min(1, m.t / m.boomT); m.boom.scale.setScalar(0.5 + k * 1.5);
-        if (m.t >= m.boomT) { m.state = 0; m.boom.visible = false; m.n++; m.nextT = tt + m.period * (0.85 + 0.3 * jhash(m.ti * 91 + m.n, 7)); }
+        if (m.t >= m.boomT) { m.state = 0; m.boom.visible = false; }
       }
     }
     for (const j of anim.jets || []) {
@@ -1153,63 +1483,69 @@ if (!flags.TEST) {
     if (anim.runners) {
       const R = anim.runners;
       if (standing && smokeClock > 0.8 && !R.obs) {   // footprints of every solid, from the real meshes of the fully standing city (0.8 s after it stood, so no hinge is still opening)
-        R.obs = [...(anim.obst || []), ...(anim.ruins || [])].map((h) => ({ poly: worldHull(h.group) }));
+        const parked = new Set((anim.parkedCars || []).map(p => p.h));
+        R.obs = [...(anim.obst || []), ...(anim.ruins || [])].filter(h => !parked.has(h)).map(h => ({ poly: worldHull(h.group) })).filter(o => o.poly.length);
       }
       const on = fx && smokeClock > 1.0 && !!R.obs; R.im.visible = on;
-      if (!on) { R.started = false; for (const b of anim.burnAt || []) { b.ramp = 0; b.object.rotation.x = Math.PI; } }
+      if (!on) { R.started=false; R.mon=null; R.monT=-9; for (let i=0;i<RUN_CORP;i++) r14Smoke(i,null,tt); }
       if (on) {
         if (R.obs && anim.monsterH && smokeClock - R.monT > 0.2 || !R.mon) { R.mon = worldHull(anim.monsterH.group, 14, [anim.beam, anim.roar, ...(anim.rings || [])]); R.monT = smokeClock; }
         const TRg = anim.truck && anim.truck.h.group; R.truckPoly = null;
         if (TRg && TRg.visible) { const c = Math.cos(TRg.rotation.y), sn = Math.sin(TRg.rotation.y); R.truckPoly = [[-1.4, -3.45], [1.4, -3.45], [1.4, 3.25], [-1.4, 3.25]].map(([lx, lz]) => [TRg.position.x + lx * c + lz * sn, TRg.position.z - lx * sn + lz * c]); R.truckPoly = hull2(R.truckPoly); }
-        // round 13 (MAX): the scorch trigger is the BREATH ITSELF, only while the jet is on - the landing disc (an
-        // ellipse fitted inside the spread discs, which ride the impact point) plus the ground/trail fires at it.
-        // Before round 13 the disc had no trigger at all and the ground fires kept killing people seconds after
-        // the jet had moved on, which is why the deaths never matched the spray MAX was watching.
-        const beamOn = live && !!(anim.beam && anim.beam.visible), sp0 = (anim.spread || [])[0];
-        R.fires.length = 0; if (beamOn) for (const f of [...anim.groundFires, ...anim.trailFires]) if (f.visible) R.fires.push([f.position.x, f.position.z, 2.0 * (f.userData.gs || 0.7)]);
-        R.disc = beamOn && sp0 && sp0.visible ? [sp0.position.x, sp0.position.z, 10.5 * sp0.scale.x * 0.88, 10.5 * sp0.scale.x * 0.88 * 0.78] : null;
-        if (R.wasBeam && !beamOn && R.corp.length) R.clearT = R.t + 3.0;   // the breath just ended: every imprint vanishes together, 3 s from now
-        R.wasBeam = beamOn;
-        R.tkPolys.length = 0; R.carPolys.length = 0; R.carInfo.length = 0; for (const r of anim.tankRig) { const g = r.h.group, cs = Math.cos(g.rotation.y), sn = Math.sin(g.rotation.y); R.tkPolys.push(hull2([[-1.25, -2.1], [1.25, -2.1], [1.25, 3.7], [-1.25, 3.7]].map(([lx, lz]) => [g.position.x + lx * cs + lz * sn, g.position.z - lx * sn + lz * cs]).concat([[r.aim[3], r.aim[4]], [r.aim[3] + 0.3 * Math.cos(r.aim[2]), r.aim[4] - 0.3 * Math.sin(r.aim[2])], [r.aim[3] - 0.3 * Math.cos(r.aim[2]), r.aim[4] + 0.3 * Math.sin(r.aim[2])], [r.aim[0], r.aim[1]]]))); }   /* round 12: the five tanks move, so they are live solids like the cars (rect = hull + barrel tip, and 2.4 more behind the rear so nobody gets squeezed into the slit between a tank and a car lane) */
-        for (const c of anim.cars) { const g = c.h.group, cs = Math.cos(g.rotation.y), sn = Math.sin(g.rotation.y); R.carInfo.push([g.position.x, g.position.z, Math.sin(g.rotation.y), Math.cos(g.rotation.y)]); R.carPolys.push(hull2([[-0.94, -1.76], [0.94, -1.76], [0.94, 1.74 + 6.0], [-0.94, 1.74 + 6.0]].map(([lx, lz]) => [g.position.x + lx * cs + lz * sn, g.position.z - lx * sn + lz * cs]))); }   // body + 3.4 lead, car local +z = its heading
+        R.tkPolys.length = 0; R.carPolys.length = 0; R.carInfo.length = 0;
+        for (const r of anim.tankRig) if (!r.dead && r.h.group.visible) R.tkPolys.push(hull2(r14TankPoly(r).concat(r14Rect(r.x, r.z, r.yaw, 1.25, -2.1, 3.7))));
+        for (const c of anim.cars) if (!c.dead && c.h.group.visible) { const g = c.h.group; R.carInfo.push([g.position.x, g.position.z, Math.sin(g.rotation.y), Math.cos(g.rotation.y)]); R.carPolys.push(r14Rect(g.position.x, g.position.z, g.rotation.y, 0.94, -1.76, 1.74 + 6.0)); }
         if (!R.started) { runnerInit(R); R.started = true; }
+        if (live) for (let i = 0; i < R.N; i++) {
+          const a = R.ag[i]; if (!a || a.dead) continue;
+          const w = 0.20 * Math.sin(smokeClock * 12 + R.ph[i]), x = a.x-a.hz*w, z = a.z+a.hx*w;
+          const roll=0.22*Math.sin(smokeClock*17+R.ph[i])+0.18*Math.max(-1,Math.min(1,a.hx)), b=r14ActorBounds(roll,R.sc[i]);
+          if (r14PointHit(x,z,b.lo,b.hi,Math.min(R14_RUN_RADIUS,b.r))) a.dead = r14RunnerDeath(x,z,R.sc[i],tt);
+        }
+        // A waiting identity retries only after its own imprint has cleared. Never render a rejected spawn.
+        for (let i = 0; i < R.N; i++) {
+          const a = R.ag[i];
+          if (!a || (live && a.dead && tt >= a.dead.clearAt)) { if (a && a.dead) r14Smoke(i,null,tt); R.resp++; R.ag[i] = runnerNew(R,i,false); }
+        }
         R.acc += Math.min(dt, 0.25); while (R.acc >= 1 / 60) { runnerStep(R, 1 / 60); R.acc -= 1 / 60; }
         const grow = sstep(1.0, 1.7, smokeClock), t = smokeClock, cam = H.camera.position;
-        const put = (i, x, y, z, roll, sc) => { _rq.setFromAxisAngle(_rY, Math.atan2(cam.x - x, cam.z - z)); _rq2.setFromAxisAngle(_rZ, roll); _rq.multiply(_rq2); _rv.set(x, y, z); _rsc.setScalar(Math.max(0.0001, sc)); R.im.setMatrixAt(i, _rm.compose(_rv, _rq, _rsc)); };
-        R.ag.forEach((a, i) => {
-          const wv = 0.20 * Math.sin(t * 12 + R.ph[i]);   // sideways weave across the heading (round 11: 12 rad/s = 1.9 Hz, amplitude 0.20; was 6 rad/s, 0.28). Rendered only; the keep-out margin is far bigger
+        const put = (i, x, y, z, roll, sc) => { _rq.setFromAxisAngle(_rY, Math.atan2(cam.x - x, cam.z - z)); _rq2.setFromAxisAngle(_rZ, roll); _rq.multiply(_rq2); _rv.set(x, y, z); _rsc.setScalar(Math.max(0.0001, sc * RUN_SCALE)); R.im.setMatrixAt(i, _rm.compose(_rv, _rq, _rsc)); R.im.setColorAt(i,R.COL_RUN); };
+        const black = (i,d) => {
+          _rq.setFromAxisAngle(_rY,d.yaw); _rq2.setFromAxisAngle(_rX,-Math.PI/2); _rq.multiply(_rq2);
+          _rv.set(d.x,R14_SHADOW_Y,d.z); _rsc.setScalar(d.sc*RUN_SCALE); R.im.setMatrixAt(i,_rm.compose(_rv,_rq,_rsc)); R.im.setColorAt(i,R.COL_CHAR); r14Smoke(i,d,tt);
+        };
+        R.ag.forEach((a,i) => {
+          if (!a) { R.im.setMatrixAt(i,_rm0); r14Smoke(i,null,tt); return; }
+          const wv = 0.20 * Math.sin(t * 12 + R.ph[i]);
           a.rx = a.x - a.hz * wv; a.rz = a.z + a.hx * wv;
-          put(i, a.rx, Math.abs(Math.sin(t * 7 + R.ph[i])) * 0.10, a.rz, 0.22 * Math.sin(t * 17 + R.ph[i]) + 0.18 * Math.max(-1, Math.min(1, a.hx)), R.sc[i] * grow * Math.min(1, (R.t - a.born) / 0.7));   // the left-right wobble of a panicked run + a forward lean + hops
+          const roll=0.22*Math.sin(t*17+R.ph[i])+0.18*Math.max(-1,Math.min(1,a.hx)), b=r14ActorBounds(roll,R.sc[i]);
+          if (live && !a.dead && r14PointHit(a.rx,a.rz,b.lo,b.hi,Math.min(R14_RUN_RADIUS,b.r))) a.dead = r14RunnerDeath(a.rx,a.rz,R.sc[i],tt);
+          if (a.dead) { if (live) black(i,a.dead); else { R.im.setMatrixAt(i,_rm0); r14Smoke(i,null,tt); } return; }
+          r14Smoke(i,null,tt);
+          put(i,a.rx,Math.abs(Math.sin(t*7+R.ph[i]))*0.10,a.rz,0.22*Math.sin(t*17+R.ph[i])+0.18*Math.max(-1,Math.min(1,a.hx)),R.sc[i]*grow*Math.min(1,(R.t-a.born)/0.7));
         });
-        // scorched bodies (round 13, MAX): no toppling show any more - the runner is simply gone and a flat black
-        // silhouette imprint is left on the ground where it stood (flat within 0.15 s, black within 0.2 s). The
-        // imprints do NOT age out one by one: they all stay until the breath is over, then vanish TOGETHER at
-        // R.clearT (the driver sets it to breath-end + 3 s). A wisp of smoke still rises off each fresh imprint.
-        for (let ci = R.corp.length - 1; ci >= 0; ci--) {
-          const c = R.corp[ci], age = R.t - c.t, idx = R.N + 1 + c.slot, bm = anim.burnAt && anim.burnAt[c.slot];
-          if (R.clearT && R.t >= R.clearT) { R.im.setMatrixAt(idx, _rm0); R.slots[c.slot] = false; R.corp.splice(ci, 1); if (bm) { bm.ramp = 0; bm.object.rotation.x = Math.PI; } continue; }
-          _rq.setFromAxisAngle(_rY, c.yaw); _rq2.setFromAxisAngle(_rX, -Math.PI / 2 * sstep(0, 0.15, age)); _rq.multiply(_rq2);
-          _rv.set(c.x, 0.05, c.z); _rsc.setScalar(0.92); R.im.setMatrixAt(idx, _rm.compose(_rv, _rq, _rsc));
-          R.im.setColorAt(idx, _rc.lerpColors(R.COL_RUN, R.COL_CHAR, sstep(0, 0.2, age)));
-          if (bm) { bm.object.position.set(c.x, 0.3, c.z); bm.object.rotation.x = 0; bm.ramp = sstep(0.2, 0.8, age) * (1 - sstep(3.4, 4.6, age)); }
+        // The airborne actor is an identity too: no new fall while its black card remains.
+        const jt=t-4.2,k=Math.floor(jt/7),lt=jt-7*k-0.3*(jhash(k,1)-0.5)*2-0.3;
+        if (live && R.jumperDead && tt >= R.jumperDead.clearAt) { R.jumperDead=null; R.skipJump=k; }
+        let shown=false;
+        if (!R.jumperDead && jt>=0 && lt>=0 && k>R.skipJump) {
+          const b=JUMP_B[Math.floor(jhash(k,2)*3)%3],y0=b.h*(0.4+0.45*jhash(k,3)),ox=(jhash(k,4)-0.5)*6.4,G=13,T=Math.sqrt(2*y0/G);
+          if (lt<T) { const oz=4.1+0.2+0.5*lt,c=Math.cos(b.yaw),sn=Math.sin(b.yaw),x=b.x+ox*c+oz*sn,z=b.z-ox*sn+oz*c,y=y0-0.5*G*lt*lt;
+            const bnd=r14ActorBounds(lt*3.2,0.92);
+            if (live && r14PointHit(x,z,y+bnd.lo,y+bnd.hi,bnd.r,true)) R.jumperDead=r14RunnerDeath(x,z,0.92,tt);
+            else { put(R.N,x,y,z,lt*3.2,0.92); shown=true; }
+          }
         }
-        if (R.clearT && R.t >= R.clearT) R.clearT = 0;
-        if (R.im.instanceColor) R.im.instanceColor.needsUpdate = true;
-        // jumper: the k-th fall starts at 4.2 + 7k (+-0.3 s), from a random one of the three towers, a random spot on its front face at a random window height
-        const jt = t - 4.2, k = Math.floor(jt / 7), lt = jt - 7 * k - 0.3 * (jhash(k, 1) - 0.5) * 2 - 0.3;
-        let shown = false;
-        if (jt >= 0 && lt >= 0) {
-          const b = JUMP_B[Math.floor(jhash(k, 2) * 3) % 3], y0 = b.h * (0.4 + 0.45 * jhash(k, 3)), ox = (jhash(k, 4) - 0.5) * 6.4, G = 13, T = Math.sqrt(2 * y0 / G);
-          if (lt < T) { const oz = 4.1 + 0.2 + 0.5 * lt, c = Math.cos(b.yaw), sn = Math.sin(b.yaw);
-            put(R.N, b.x + ox * c + oz * sn, y0 - 0.5 * G * lt * lt, b.z - ox * sn + oz * c, lt * 3.2, 0.92); shown = true; }
-        }
-        if (!shown) put(R.N, 0, -50, 0, 0, 0.0001);
-        R.im.instanceMatrix.needsUpdate = true;
+        if (R.jumperDead && live) { black(R.N,R.jumperDead); shown=true; } else r14Smoke(R.N,null,tt);
+        if (!shown) R.im.setMatrixAt(R.N,_rm0);
+        if (R.im.instanceColor) R.im.instanceColor.needsUpdate=true;
+        R.im.instanceMatrix.needsUpdate=true;
       }
     }
     for (const s of anim.searchlights || []) { s.g.visible = stageSearch; s.g.rotation.y = s.y + Math.sin(tt * 0.5 + s.ph) * 0.13; s.g.rotation.z = s.z + Math.cos(tt * 0.42 + s.ph) * 0.09; }
-    anim.flashes.forEach((f, i) => { const r = anim.tankRig[i]; f.visible = live && !!r && tt - r.flashT < 0.14; });   // round 13: a tank's muzzle flash shows for 0.14 s after THAT tank actually fires (the old cyc 5-9 window pattern went away with the volley)
-    anim.flames.forEach((f, i) => { f.scale.set((0.95 + 0.07 * Math.sin(tt * 13 + i * 1.3)) * flameK, (0.92 + 0.1 * Math.sin(tt * 11 + i * 1.7)) * flameK, 1); });
+    anim.flashes.forEach((f,i) => { const r=anim.tankRig[i]; f.visible=live && !!r && !r.dead && tt-r.flashT<0.14; });
+    if (live && stageSmoke) life.update(dt, H.target);
+    function updateBreath() {
     // BREATH LEAN (MAX round 5): the whole upper body folds forward over the hips for the breath - upper pivot only, feet stay put
     const SWEEP_AMP = 0.15, SWEEP_W = 2 * Math.PI * 0.75, JET_K = 0.60;   // jet pitch coefficient: re-aimed from the mouth's measured pose in the new crouch so the landing stays on the discs
     const LEAN = 0.45, leanK = sstep(10.0 + D, 11.1 + D, cyc) * (1 - sstep(12.8 + D + E, 14.0 + D + E, cyc));   // folds forward just before the breath, holds through it, rises with the head-down
@@ -1251,6 +1587,17 @@ if (!flags.TEST) {
     const fadeK = sstep(0.5, 0.97, openK);
     breathLight.intensity = breath * 3.4 * fadeK;
     chargeLight.intensity = 0;   // retired with the glow wave (MAX: the charge is the spines growing, not light)
+    const chargeEnd = 8.95 + (nSp - 1) * 0.5 + 0.9;
+    monster.updateWorldMatrix(true, false);
+    chargeCards.forEach((card, i) => {
+      const start = 8.95 + i * 0.55;
+      const k = sstep(start, start + 0.45, cyc) * (1 - sstep(chargeEnd, 11.0 + D, cyc));
+      card.visible = live && k > 0.001 && cyc < 11.0 + D;
+      if (!card.visible) return;
+      const a = i * Math.PI * 2 / chargeCards.length + (i % 2 ? -0.22 : 0.22) * tt;
+      card.position.set(Math.cos(a) * 7.4, 8 + (i % 3) * 4 + 0.45 * Math.sin(tt * 5 + i), Math.sin(a) * 5.7);
+      monster.localToWorld(card.position); card.rotation.set(0, -a, 0.4 * Math.sin(tt * 7 + i)); card.scale.setScalar(k * poseK);
+    });
     if (anim.beam) { const on = live && cyc > 11.0 + D && cyc < 12.8 + D + E; anim.beam.visible = on; if (on) { anim.beam.rotation.x = JET_K * breath; const grow = Math.min(1, (cyc - 11.0 - D) / 0.3) * (1 - sstep(12.5 + D + E, 12.8 + D + E, cyc));
       for (const part of anim.beamParts || []) {   // core steady, rolling layers pulsing out of phase
         if (part.kind !== 'core') part.g.rotation.z = tt * ({ roll: 4.2, roll2: -5.1, tongue: 3.3, tongue2: -2.7 }[part.kind] || 0);   // the ribbons twist about the jet axis: a curling tongue, not a cone
@@ -1261,7 +1608,7 @@ if (!flags.TEST) {
     // LANDING FOLLOW (MAX round 5): every frame while the jet is on, intersect the jet axis with the ground; the three
     // spread discs and the three ground-fire clusters ride that point, and fire clusters are dropped along the swept path
     const TRAIL_GAP = 1.0;   /* round 9: the 3 sweep-trail fires are spread over the longer sweep (>= 1.0 s apart) instead of all dropping in the first half second */
-    const fireWin = live && cyc > 11.2 + D && cyc < 15.6 + D + E;
+    const fireWin = live && cyc > 11.2 + D && cyc < 15.6 + D + E + 3.5;
     if (cyc < 11.0 + D) { landing.set(11.2, 0.05, 7.9); lastDrop.set(1e3, 0, 1e3); dropIdx = 0; lastDropT = -9; for (const t of anim.trailFires) t.userData.t0 = -1; }
     if (live && anim.beam && anim.beam.visible && breath > 0.9) {   // only on the breath plateau: while the head is still rising/lowering the axis is too shallow to give a landing on the discs
       monster.updateWorldMatrix(true, true); anim.beam.getWorldPosition(_lo); _ld.set(0, 0, 10); anim.beam.localToWorld(_ld); _ld.sub(_lo).normalize();
@@ -1272,8 +1619,34 @@ if (!flags.TEST) {
     for (const gf of anim.groundFires || []) { gf.visible = fireWin; gf.position.set(landing.x + gf.userData.off[0], 0.05, landing.z + gf.userData.off[1]); }
     for (const t of anim.trailFires || []) { const k = t.userData.t0 < 0 ? 0 : sstep(0, 0.5, cyc - t.userData.t0); t.visible = fireWin && k > 0; t.scale.setScalar(Math.max(0.05, k)); }
     (anim.spread || []).forEach((d, i) => { const on = live && cyc > 11.05 + D && cyc < 13.4 + D + E; d.visible = on; if (on) { const k = sstep(11.05 + D, 11.5 + D, cyc) * (1 - sstep(12.9 + D + E, 13.4 + D + E, cyc)); const s = Math.max(0.05, k) * (0.92 + 0.13 * Math.sin(tt * 21 + i * 2.1)); d.scale.set(s, s, s); } });
+    }
   });
-  H.onRestart(() => { animT = 0; smokeClock = 0; standClock = 0; flameClock = 0; settleClock = 0; dropIdx = 0; lastDropT = -9; lastDrop.set(1e3, 0, 1e3); lastHitT = -9; for (const m of anim.missiles) { m.cur = -1; m.boomed = false; m.g.visible = false; if (m.boom) m.boom.visible = false; } life.reset(H.target); });   // restart replays EVERYTHING from 0: cycle, entrance staging and projectile state (GPT R03)
+  H.onRestart(() => {
+    animT = smokeClock = standClock = flameClock = settleClock = 0;
+    dropIdx = 0; lastDropT = lastHitT = -9; lastDrop.set(1e3, 0, 1e3); landing.set(11.2, 0.05, 7.9);
+    for (const f of gFires) { f.visible = false; f.userData.t0 = -1; }
+    for (const d of anim.spread || []) d.visible = false;
+    if (anim.beam) anim.beam.visible = false;
+    anim.tankRig.forEach((r, i) => {
+      [r.x, r.z, r.yaw] = r.home; r.tx = r.x; r.tz = r.z; r.rng = P2.rng(5200 + i * 17);
+      r.state = 'wait'; r.wait = 1.2 + i * 0.8; r.flashT = -9;
+      r.h.group.position.x = r.x; r.h.group.position.z = r.z; r.h.group.rotation.y = r.yaw;
+      tkAim(r.x, r.z, r.yaw, r.aim); r.tip = [r.aim[3], 1.4, r.aim[4]];
+      r.h.tg.rotation.y = 0; // hinge is reset flat; the live driver aims after it stands
+    });
+    for (const m of anim.loopShells) { m.state = m.t = m.n = 0; m.hit = false; m.nextT = 5.0 + m.ti * 1.3; m.g.visible = m.boom.visible = false; }
+    for (const f of anim.flashes) f.visible = false;
+    for (const m of anim.missiles) { m.cur = -1; m.boomed = false; m.g.visible = false; if (m.boom) m.boom.visible = false; }
+    r14ResetDeaths(true); r14ClearHazards();
+    for (const card of chargeCards) card.visible=false;
+    if (anim.runners) { const R=anim.runners; R.started=false; R.obs=R.mon=null; R.monT=-9; R.im.visible=false; }
+    if (anim.truck) { const TR=anim.truck; TR.latched=false; TR.sc=0; TR.h.group.visible=false; TR.h.group.position.x=TRK.XS; TR.h.group.position.z=TRK.ZA; TR.h.group.rotation.y=-Math.PI/2; for (const m of [...TR.ribbons,...TR.splash]) m.visible=false; }
+    life.reset(H.target);
+  });
 }
 
+// R14 read-only/pose audit entry point, only explicitly enabled by the reviewer (not ?test, which disables the show).
+if (typeof window !== 'undefined' && new URLSearchParams(location.search).has('r14audit')) {
+  window.__kaijuR14 = { H, anim, zones: TK_ZONE, homes: TK_HOME, envelopes: OBS, tkAim, tkWrap, roamStep, tankEnvelope, tankPoly: r14TankPoly, carPoly: r14CarPoly, slab: r14Slab, worldHull, gap: r14Gap, lanePlan, hazard: R14_HAZ, traffic: R14_TRAFFIC, constants: { RUN_SCALE, RUN_N, RUN_M, R14_CLEAR, R14_SHADOW_Y, R14_RUN_RADIUS, CAR_PAD, TK_BODY_PAD, TK_GUN_PAD } };
+}
 H.start();
