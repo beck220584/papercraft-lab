@@ -310,7 +310,7 @@ const tank = (x, z, yaw, firing = false) => {
   if (firing) { const star = []; for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, r = i % 2 ? 0.45 : 1.05; star.push([Math.cos(a) * r, Math.sin(a) * r + 1]); }
     const flash = P3.makeCard(star, { ...cardOpts(), seed: 207, paint: (P) => { P.fill('#ffd94d'); P.innerShade('#e8641e', { alpha: 0.5, blurPx: 3 }); }, glowColor: '#ffc45a', glow: 2.4 });
     flash.position.set(0, 0.35, -3.6); g.add(flash); anim.flashes.push(flash); }
-  place(g, 1.6, x, z, yaw);
+  place(foldable(g), 1.6, x, z, yaw);   // Claude's hookup on tanks too (MAX, 2026-12-18): hull/turret/barrel squash flat on fold
 };
 tank(-9, 14.2, 0.15); tank(3, 15.2, -0.1, true); tank(11.5, 13.6, 0.3); tank(-17, 1, -1.37); tank(16.2, -1.5, 1.48, true);
 const sfx = (text, w, x, z, yaw, s = 1) => {
@@ -330,12 +330,12 @@ const carGroup = (ci, seed) => {
   return g;
 };
 for (const [cx, cz, cyaw, ci] of [[30, 11.5, 1.6, 3], [-17.2, -4, 0.05, 4], [16, 6.5, -1.5, 1]]) {
-  place(carGroup(ci, 220 + ci), 1.4, cx, cz, cyaw);
+  place(foldable(carGroup(ci, 220 + ci)), 1.4, cx, cz, cyaw);   // Claude's hookup on parked cars too (MAX)
 }
 // moving traffic on the avenue: added straight to the scene, driven by the step hook
 {
   const mkCar = (ci, lane, speed, x0) => {
-    const g = carGroup(ci, 230 + ci);
+    const g = foldable(carGroup(ci, 230 + ci));   // moving cars are not on hinges: the driver calls their follow(openK) each frame
     g.rotation.y = lane > 0 ? Math.PI / 2 : -Math.PI / 2;
     g.position.set(x0, 0, lane > 0 ? 11.3 : 14.9);
     H.scene.add(g); anim.cars.push({ g, v: speed * lane, x0 });
@@ -464,21 +464,16 @@ anim.searchlights = [];
 }
 H.lamp(7, 4, 9, 0.7, 22);   // dimmed in the three-light pass: only spine blue, flame orange and searchlight cold white may shine
 
-// ---------- foreground silhouettes: collapsed towers at the frame's bottom corners ----------
-// (director's cut #3, MAX picked it 2026-12-18: the viewer watches the disaster from behind the rubble;
-//  anchored to the camera frame's bottom edge like the harbour's foreground trees, crossed cards for volume)
+// ---------- foreground wreckage: SINGLE jagged silhouette cards, two per side ----------
+// (MAX, 2026-12-18 correction: the jagged collapsed-tower silhouette shape stays, but each piece is ONE
+//  flat card - no crossed pairs, no boxes. Two per side, staggered in depth and height.)
 {
   const silPaint = (P) => { P.fill('#151920'); P.marks('speckle', { color: 'rgba(6,8,10,0.5)', alpha: 0.4, size: 0.07 }); P.innerShade('#05070a', { alpha: 0.6, blurPx: 8 }); };
   const skyline = (w, h, seed) => { const r = P2.rng(seed); const pts = [[-w / 2, 0]]; const peaks = 6; for (let i = 0; i <= peaks; i++) { const px = -w / 2 + w * i / peaks; pts.push([px, h * (0.45 + r() * 0.55) * (i === 0 || i === peaks ? 0.72 : 1)]); if (i < peaks) pts.push([px + w / peaks * 0.5, h * (0.3 + r() * 0.3)]); } pts.push([w / 2, 0]); return pts; };
-  // boxy wreckage (MAX, 2026-12-18 morning: no more crossed cards here either) - three dark boxes of
-  // staggered heights read as a collapsed tower's remains; the jagged skyline outline is gone with the cross
-  const silCluster = (w, h, seed) => { const g = new THREE.Group(); const r = P2.rng(seed);
-    const seg = (sw, sh, ox, oz, sd) => { const b = block(sw, sw * 0.9, sh, { wall: silPaint, roof: silPaint }, sd); b.position.set(ox, 0, oz); g.add(b); };
-    seg(w * 0.42, h * (0.55 + r() * 0.2), -w * 0.27, 0, seed); seg(w * 0.36, h, w * 0.05, -0.4, seed + 3); seg(w * 0.4, h * (0.4 + r() * 0.25), w * 0.3, 0.3, seed + 6);
-    return foldable(g); };
-  for (const [sx, dz, w, h, seed] of [[-0.88, 0.8, 30, 16, 501], [0.95, 2, 22, 11, 521]]) {
+  // [frame-x anchor, depth offset, width, height, seed, yaw] - outer card taller, inner card lower and a step back
+  for (const [sx, dz, w, h, seed, yaw] of [[-0.85, 0.3, 28, 17, 501, 0.3], [-0.45, 1.8, 20, 12, 511, 0.15], [0.87, 0.6, 25, 15, 521, -0.28], [0.48, 2.4, 18, 10.5, 531, -0.12]]) {
     const p = H.groundAt(sx, -1); if (!p) continue;
-    place(silCluster(w, h, seed), h, p.x, p.z + dz, sx < 0 ? 0.35 : -0.3);
+    place(P3.makeCard(skyline(w, h, seed), { ...cardOpts(), seed, paint: silPaint }), h, p.x, p.z + dz, yaw);
   }
 }
 
@@ -517,7 +512,7 @@ if (!flags.TEST) {
     if (anim.smokeMound) anim.smokeMound.visible = stageSmoke;
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     if (live && stageSmoke) life.update(dt, H.target);
-    for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; }
+    for (const c of anim.cars) { c.g.visible = fx; const raw = c.x0 + c.v * tt; c.g.position.x = ((raw + 50) % 100 + 100) % 100 - 50; c.g.userData.follow?.(openK); }
     for (const m of anim.missiles) {
       if (!fx) { m.g.visible = false; if (m.boom) m.boom.visible = false; m.cur = -1; continue; }
       let active = false;
