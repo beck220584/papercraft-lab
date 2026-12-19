@@ -593,6 +593,7 @@ export function createHarness({ bounds = { x0: -64, x1: 64, z0: -62, z1: 38 }, g
       }
     }
     H.fold = fold; H.setOpen = setOpen;
+    H.post = post; if (!('renderHook' in H)) H.renderHook = null;   // round 18 (papercraft-lab): a scene may set post.focus / lens options in H.renderHook(post), which runs right before post.render (the harness's own focus is the default it overrides)
     H.openness = 0;   // local patch (papercraft-lab): mean hinge openness 0..1, updated every step so scenes can react to folding
     // camera: looking down into the world (40-55 deg), long lens, gentle drift; drag to look around
     let drag = null;
@@ -850,6 +851,7 @@ export function createHarness({ bounds = { x0: -64, x1: 64, z0: -62, z1: 38 }, g
           post.focus.copy(target);
         }
       }
+      if (H.renderHook) H.renderHook(post);
       post.render(time);
     }
     // ?safe=: a vertical platform's UI-safe area (buttons, caption) and the feed crops (4:5, 3:4, 1:1) over a 9:16
