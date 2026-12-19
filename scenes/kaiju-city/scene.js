@@ -391,7 +391,8 @@ H.spots.kaiju = [0, -3, 10, 36];
   // radial flame-tongue discs (MAX round 4: the landing flames spread into one wide burning field): spiky outline
   // so each disc reads as many tongues fanning out; three layers, widest and darkest at the bottom
   const disc = (r, col, seed, y) => { const pts = []; const n = 36; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, tongue = i % 2 ? 0.74 + 0.06 * ((i * 7 + seed) % 3) : 0.95 + 0.12 * ((i * 5 + seed) % 4) * 0.5, rr = r * tongue; pts.push([Math.cos(a) * rr, Math.sin(a) * rr * 0.78]); } const m = P3.makeCard(pts, { ...cardOpts(), seed, paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.4, blurPx: 5 }); } }); m.rotation.x = -Math.PI / 2; m.position.set(9.5, y, 10.4); m.visible = false; H.scene.add(m); return m; };
-  anim.spread = [disc(10.5, '#b8441a', 413, 0.06), disc(8.0, '#e8641e', 409, 0.08), disc(5.0, '#f59a23', 411, 0.10)];
+  /* round 17 (MAX): the splash IS the jet - same blue ramp as the beam (outer #0f6fd0 -> mid #37b6ff -> inner #9fdcff); shapes, seeds, heights and the driver are untouched */
+  anim.spread = [disc(10.5, '#0f6fd0', 413, 0.06), disc(8.0, '#37b6ff', 409, 0.08), disc(5.0, '#9fdcff', 411, 0.10)];
 }
 
 // ---------- towers ----------
@@ -448,7 +449,7 @@ for (let k = 0; k < 4; k++) anim.spawnDebris.push(popup(...rubble(), { x: 27 + b
 for (let k = 0; k < 4; k++) anim.spawnDebris.push(popup(...rubble(), { x: between(-40, 40), z: between(10, 16), yaw: rnd() * 3, scale: between(0.6, 1) }));
 
 // ---------- flame clusters: more buildings burning, plus the fires where the breath lands ----------
-const flameCluster = (s = 1, seed = 900, tongues = 3) => {
+const flameCluster = (s = 1, seed = 900, tongues = 3, jetTwin = false) => {
   const g = new THREE.Group(); anim.flameVis.push(g);
   const flamePts = (w, h) => { const p = []; for (let i = 0; i <= 10; i++) { const t = i / 10; p.push([-Math.sin(t * Math.PI) * w * (1 - t * 0.55) - w * 0.12 * Math.sin(t * 9), t * h]); } for (let i = 10; i >= 0; i--) { const t = i / 10; p.push([Math.sin(t * Math.PI) * w * (1 - t * 0.55) * 0.8, t * h]); } return p; };
   const flame = (w, h, col) => P3.makeCard(flamePts(w, h), { ...cardOpts(), seed: seed + Math.round(w * 10), paint: (P) => { P.fill(col); P.innerShade(P2.shade(col, -0.4), { alpha: 0.35, blurPx: 4 }); } });
@@ -456,6 +457,9 @@ const flameCluster = (s = 1, seed = 900, tongues = 3) => {
     const a = flame(1.6 * fs * s, 3.3 * fs * s, '#e8641e'); a.position.set(fx * s, 0, fz * s); g.add(a); anim.flames.push(a);
     const b = flame(1.0 * fs * s, 2.2 * fs * s, '#f59a23'); b.position.set(fx * s, 0.05, fz * s + 0.12); g.add(b); anim.flames.push(b);
     const c = flame(1.6 * fs * s, 3.3 * fs * s, '#e8641e'); c.position.set(fx * s, 0, fz * s); c.rotation.y = Math.PI / 2; g.add(c); anim.flames.push(c);
+    if (jetTwin) {   /* round 17: the landing fires also own a jet-blue print of the same card (same outline + seed); only the material is swapped by the driver, geometry / hull / scale stay exactly as before */
+      for (const [m, w, h, col] of [[a, 1.6 * fs * s, 3.3 * fs * s, '#55c8ff'], [b, 1.0 * fs * s, 2.2 * fs * s, '#eaf7ff'], [c, 1.6 * fs * s, 3.3 * fs * s, '#55c8ff']]) { const t = flame(w, h, col); m.userData.matO = m.material; m.userData.matB = t.material; t.geometry.dispose(); (g.userData.twins = g.userData.twins || []).push(m); }
+    }
   }
   return g;
 };
@@ -480,14 +484,17 @@ for (const [tx, tz, dx, y, dz, fs, sd, yaw] of [
 }
 anim.groundFires = [];
 for (const [gx, gz, gs] of [[9, 9.5, 0.95], [13, 10.8, 0.8], [6.5, 12.6, 0.7]]) {
-  const node = flameCluster(gs, 970 + gx);
+  const node = flameCluster(gs, 970 + gx, 3, true);
   node.visible = false; node.userData.off = [gx - 9.5, gz - 10.4]; node.userData.gs = gs;   // round 5: the ground fires FOLLOW the breath's landing point (scene-level, only ever visible while the world stands)
   node.position.set(gx, 0.05, gz); node.rotation.y = gx; H.scene.add(node);
   anim.groundFires.push(node);
 }
 // burn trail: a few more small fire clusters dropped along the sweep path as the breath moves, so the burning area spreads
 anim.trailFires = [];
-for (let k = 0; k < 3; k++) { const node = flameCluster(0.62, 990 + k * 7); anim.flameVis.pop(); node.visible = false; node.rotation.y = k * 1.7; node.userData.t0 = -1; node.userData.gs = 0.62; H.scene.add(node); anim.trailFires.push(node); }
+const TRAIL_JET_BLUE = true;   /* round 17: the sweep-trail fires are dropped UNDER the jet, inside the blue splash; true = they carry the jet blue until the splash ends, then turn orange with the embers (no orange inside the blue splash). false = they stay orange from the drop, as before. */
+for (let k = 0; k < 3; k++) { const node = flameCluster(0.62, 990 + k * 7, 3, TRAIL_JET_BLUE); anim.flameVis.pop(); node.visible = false; node.rotation.y = k * 1.7; node.userData.t0 = -1; node.userData.gs = 0.62; H.scene.add(node); anim.trailFires.push(node); }
+/* round 17: upload both prints of every landing-fire card now, so the blue -> orange hand-off (a material swap) never costs a texture upload mid-animation */
+try { for (const n of [...anim.groundFires, ...anim.trailFires]) for (const m of n.userData.twins || []) for (const mt of [m.userData.matO, m.userData.matB]) for (const q of Array.isArray(mt) ? mt : [mt]) for (const tx of [q.map, q.emissiveMap]) if (tx && H.renderer.initTexture) H.renderer.initTexture(tx); } catch (e) { /* warm-up only */ }
 
 // ---------- tanks, cars, people ----------
 const olivePaint = (P) => { P.fill(C.olive); P.marks('stripe', { color: P2.rgba(C.oliveDark, 0.6), alpha: 0.4, size: 0.09 }); P.innerShade('#232a12', { alpha: 0.4, blurPx: 4 }); };
@@ -1412,8 +1419,8 @@ if (!flags.TEST) {
   life.reset(H.target);
   const lifeGroup = H.scene.getObjectByName('life');
   // dynamic event lights (reviewers' note: light should change the space, not just tint props):
-  // an orange breath light at the impact point and a blue charge light behind the spines
-  const breathLight = new THREE.PointLight('#ff7a26', 0, 38, 1.1); breathLight.position.set(8.5, 3.5, 11); H.scene.add(breathLight);
+  // a blue (round 17: jet-coloured, was orange) breath light at the impact point and a blue charge light behind the spines
+  const breathLight = new THREE.PointLight('#37b6ff', 0, 38, 1.1); breathLight.position.set(8.5, 3.5, 11); H.scene.add(breathLight);
   const chargeLight = new THREE.PointLight('#37b6ff', 0, 34, 1.1); chargeLight.position.set(10, 15, 4); H.scene.add(chargeLight);   // moved to the camera side of the spines (Claude round-2: behind the monster it changed 0.03% of pixels = invisible)
   const sstep = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
   // CYCLE (MAX round 5): one spine starts growing every 0.5 s (tail tip -> neck -> head), each takes 0.9 s (neighbours overlap), so with
@@ -1738,6 +1745,10 @@ if (!flags.TEST) {
     }
     for (const d of anim.spread || []) { d.position.x = landing.x; d.position.z = landing.z; }
     for (const gf of anim.groundFires || []) { gf.visible = fireWin; gf.position.set(landing.x + gf.userData.off[0], 0.05, landing.z + gf.userData.off[1]); }
+    /* round 17 (MAX): the landing fires are jet-blue while the splash lasts and turn into the orange embers in ONE step at SPLASH_END, the frame the blue discs
+       finish fading (13.4 + D + E); before it nothing orange belongs to the splash, after it nothing blue is left (discs and beam are gone) - no blue/orange frame mix.
+       Only the card material is swapped: visibility, position, scale, hulls and the scorch trigger (gs) are exactly the old ones. */
+    { const blue = cyc < 13.4 + D + E; for (const gf of [...(anim.groundFires || []), ...(anim.trailFires || [])]) if (gf.userData.twins && gf.userData.isBlue !== blue) { gf.userData.isBlue = blue; for (const m of gf.userData.twins) m.material = blue ? m.userData.matB : m.userData.matO; } }
     for (const t of anim.trailFires || []) { const k = t.userData.t0 < 0 ? 0 : sstep(0, 0.5, cyc - t.userData.t0); t.visible = fireWin && k > 0; t.scale.setScalar(Math.max(0.05, k)); }
     (anim.spread || []).forEach((d, i) => { const on = live && cyc > 11.05 + D && cyc < 13.4 + D + E; d.visible = on; if (on) { const k = sstep(11.05 + D, 11.5 + D, cyc) * (1 - sstep(12.9 + D + E, 13.4 + D + E, cyc)); const s = Math.max(0.05, k) * (0.92 + 0.13 * Math.sin(tt * 21 + i * 2.1)); d.scale.set(s, s, s); } });
     }
