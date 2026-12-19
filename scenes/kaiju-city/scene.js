@@ -237,8 +237,28 @@ const monster = new THREE.Group();
   };
   const headNode = add(fb(block(5.0, 5.4, 3.4, headPaints, 61)), 0, 19.2, 1.3);
   const jawPaint = (P) => { P.fill(C.skinDark); P.draw(() => { const { box, g } = P; g.fillStyle = '#a04a3a'; g.fillRect(box.x0 + 2, box.y0 + 2, box.w - 4, box.h - 4); g.fillStyle = '#e9e2cf'; const n = 6; for (let i = 0; i < n; i++) { const x = box.x0 + box.w * (0.12 + i * 0.13); g.beginPath(); g.moveTo(x, box.y1); g.lineTo(x + box.w * 0.05, box.y1); g.lineTo(x + box.w * 0.025, box.y1 - box.h * 0.3); g.closePath(); g.fill(); } }); };
-  const jaw = add(fb(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63)), 0, 18.6, 1.8); jaw.rotation.x = 0.25;
-  anim.head = headNode; anim.jaw = jaw;
+  // R16: lower jaw hinges at the rear of the mouth, in the head's frame.
+  // The beam stays a sibling of the hinge, with its original transform.
+  const jawPivot = new THREE.Group(); jawPivot.position.set(0, -0.6, -1.6); headNode.add(jawPivot);
+  const jaw = fb(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63));
+  jaw.position.set(0, 0, 2.1); jawPivot.add(jaw);
+  anim.head = headNode; anim.jaw = jawPivot;
+  anim.jawFollow = p => {
+    const k = THREE.MathUtils.smoothstep(p, 0, 0.35);
+    jawPivot.position.z = THREE.MathUtils.lerp(0.04, -1.6, k);
+    jaw.position.z = THREE.MathUtils.lerp(0.04, 2.1, k);
+    jawPivot.rotation.x = 0;
+  };
+  // A die-cut paper charge, not a light or halo. Its centre stays inside the mouth gap.
+  const mouth = new THREE.Group(); mouth.position.set(0, -0.82, 2.74); headNode.add(mouth);
+  const mouthCard = P3.makeCard([[-1.25,0],[-1.05,-0.44],[0,-0.60],[1.05,-0.44],[1.25,0],[0.9,0.42],[0,0.56],[-0.9,0.42]], {
+    ...cardOpts(), seed: 1660, back: 'mirror', paint: P => {
+      P.gradient('#9fdcff', '#0f6fd0', 0.5); P.draw(() => { const {box,g}=P; g.fillStyle='#eaf7ff'; g.beginPath(); g.ellipse(box.x0+box.w*0.5,box.y0+box.h*0.5,box.w*0.23,box.h*0.28,0,0,2*Math.PI); g.fill(); });
+      P.glow(g => { const b=P.box; g.fillRect(b.x0,b.y0,b.w,b.h); });
+    }, glowColor: '#7fd4ff', glow: 0.55
+  });
+  mouthCard.material[2]=mouthCard.material[0]; // same blue print/emissive on both paper lids
+  mouth.add(mouthCard); mouth.visible=false; anim.mouth=mouth; anim.mouthCard=mouthCard;
   // fire breath: crossed flame cards in front of the mouth, grown/flickered by the step hook
   {
     const beamPts = (len, wid) => [[0, -wid * 0.28], [len * 0.62, -wid * 0.62], [len * 0.97, -wid], [len, 0], [len * 0.97, wid], [len * 0.62, wid * 0.62], [0, wid * 0.28]];
@@ -260,7 +280,7 @@ const monster = new THREE.Group();
     // three-stage breath (MAX, 2026-12-18, from the reviewers' note: the old beam read as a laser) -
     // a steady bright CORE, two ROLLING layers pulsing out of phase around it, and a ground-spread disc
     // where it lands (built with the monster below, at scene level)
-    for (const [len, wid, col, sd, kind, bend] of [[23, 2.6, '#e8641e', 401, 'roll', 1.3], [19, 1.9, '#f59a23', 403, 'roll2', -1.1], [21, 1.6, '#ff8a2a', 407, 'tongue', 1.7], [16.5, 1.3, '#ffcf5a', 415, 'tongue2', -1.5], [14, 1.2, '#ffe9a8', 405, 'core', 0]]) {
+    for (const [len, wid, col, sd, kind, bend] of [[23, 2.6, '#0f6fd0', 401, 'roll', 1.3], [19, 1.9, '#37b6ff', 403, 'roll2', -1.1], [21, 1.6, '#55c8ff', 407, 'tongue', 1.7], [16.5, 1.3, '#9fdcff', 415, 'tongue2', -1.5], [14, 1.2, '#eaf7ff', 405, 'core', 0]]) {
       const pair = new THREE.Group(), tp = kind === 'core' ? null : tonguePts(len, wid, sd, bend), tq = kind === 'core' ? null : tonguePts(len, wid, sd + 1, bend);
       const a = beamCard(len, wid, col, sd, tp); a.rotation.y = -Math.PI / 2; pair.add(a);
       const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1, tq); b.rotation.y = -Math.PI / 2; wrap.add(b); pair.add(wrap);
@@ -318,6 +338,13 @@ const monster = new THREE.Group();
     const hs = P3.makeCard(pts, { ...cardOpts(), seed: 66 + Math.round(hz * 7), paint: slotPaint }); hs.rotation.order = 'YXZ'; hs.rotation.y = Math.PI / 2; hs.rotation.x = -Math.PI / 2; hs.position.set(0, 3.45, hz); headNode.add(hs);
     anim.spines.push({ node: hm, key: -1 - hz * 0.1 });
   }
+  // R16: makeCard splits front/edge/back into material slots 0/1/2. Reuse the exact
+  // front print and emissive map on the back lid (same geometry UVs, outward normals).
+  // No extra surface, no additional light, no change to front emissiveIntensity=0.55.
+  for (const {node} of anim.spines) {
+    const mats=node.material, old=mats[2]; mats[2]=mats[0];
+    if(old && old!==mats[0] && old!==mats[1]) { if(old.map && old.map!==mats[0].map && old.map!==mats[1].map) old.map.dispose(); old.dispose(); }
+  }
   anim.spines.sort((a, b) => b.key - a.key); anim.spines.forEach((s, i) => { s.ord = anim.spines.length > 1 ? i / (anim.spines.length - 1) : 0; });   // ord 0 = tail tip, 1 = neck: the charge-up wave order
   // ROAAAR!! burst riding above the head
   const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
@@ -353,6 +380,8 @@ const monster = new THREE.Group();
     for (const [b, z0, layer] of zEase) b.position.z = THREE.MathUtils.lerp(layer, z0, e);
     for (const b of flatBits) b.userData.follow(p);
     for (const [n, v] of easeRx) n.rotation.x = v * e;
+    anim.jawFollow(p);
+    if (p < 0.97 && anim.mouth) anim.mouth.visible=false;
   };
 }
 anim.monsterH = place(monster, 24.5, 0, -3, 0.8, { solid: 5 });
@@ -412,9 +441,11 @@ const FIRE_LAMPS = [[burnPos[0], burnPos[1] + 2], [8, -25], [36, -4], [-13, -24]
 }
 
 // rubble piles: at the monster's feet, the collapsed corner, along the avenue
-for (let k = 0; k < 7; k++) { let rx = between(-9, 10), rz = between(-8, 4); if (((rx - 7) / 8.5) ** 2 + ((rz - 9) / 5.5) ** 2 < 1) rz = between(-8, 0); popup(...rubble(), { x: rx, z: rz, yaw: rnd() * 3, scale: between(0.9, 1.5) }); }
-for (let k = 0; k < 4; k++) popup(...rubble(), { x: 27 + between(-5, 5), z: -19 + between(-4, 5), yaw: rnd() * 3, scale: between(1, 1.7) });
-for (let k = 0; k < 4; k++) popup(...rubble(), { x: between(-40, 40), z: between(10, 16), yaw: rnd() * 3, scale: between(0.6, 1) });
+// Register the small debris too for spawn safety, without moving or changing its geometry.
+anim.spawnDebris=[];
+for (let k = 0; k < 7; k++) { let rx = between(-9, 10), rz = between(-8, 4); if (((rx - 7) / 8.5) ** 2 + ((rz - 9) / 5.5) ** 2 < 1) rz = between(-8, 0); anim.spawnDebris.push(popup(...rubble(), { x: rx, z: rz, yaw: rnd() * 3, scale: between(0.9, 1.5) })); }
+for (let k = 0; k < 4; k++) anim.spawnDebris.push(popup(...rubble(), { x: 27 + between(-5, 5), z: -19 + between(-4, 5), yaw: rnd() * 3, scale: between(1, 1.7) }));
+for (let k = 0; k < 4; k++) anim.spawnDebris.push(popup(...rubble(), { x: between(-40, 40), z: between(10, 16), yaw: rnd() * 3, scale: between(0.6, 1) }));
 
 // ---------- flame clusters: more buildings burning, plus the fires where the breath lands ----------
 const flameCluster = (s = 1, seed = 900, tongues = 3) => {
@@ -535,6 +566,7 @@ const TK_ZONE = [
 ];
 const roamPick = (r) => {   // a new target point in the zone, at least 2.2 away (else the leg would be all pivot, no drive)
   const Z = r.zone; let px = r.x, pz = r.z;
+  if(r.reviveExit){[r.tx,r.tz]=r.reviveExit;r.reviveExit=null;r.state='pivot';r.moveT=0;return;}
   for (let k = 0; k < 16; k++) { px = Z[0] + r.rng() * (Z[1] - Z[0]); pz = Z[2] + r.rng() * (Z[3] - Z[2]); if (Math.hypot(px - r.x, pz - r.z) >= 2.2) break; }
   r.tx = px; r.tz = pz; r.state = 'pivot'; r.moveT = 0;
 };
@@ -847,10 +879,13 @@ const r14ParkedPoly = p => {
 let r14Fixed=null;
 const r14ResetDeaths = (full) => {
   for(const v of r14Vehicles()) {
+    // Folding is not a resurrection at the death site. Preserve pending vehicle deaths
+    // across ordinary fold/unfold; only an explicit full restart restores authored homes.
+    if(!full && v.dead && (v.zone || v.v!==undefined || v.kind==='parked')) { if(v.dead.shadow)v.dead.shadow.visible=false;v.h.group.visible=false; continue; }
     r14RemoveShadow(v);v.dead=null;v.h.group.visible=true;
     if(full&&v.v!==undefined){v.x=undefined;v.waiting=false;v.finished=false;v.route=null;v.routeT=-9;v.reviveN=0;v.h.group.position.x=v.x0;v.h.group.position.z=v.laneZ;v.h.group.rotation.y=Math.sign(v.v)*Math.PI/2;}
     else if(v.v!==undefined){v.route=null;v.routeT=-9;if(v.waiting)v.h.group.visible=false;}
-    if(full&&v.kind==='parked')v.poly=null;
+    if(full&&v.kind==='parked') { const g=v.h.group; g.position.x=v.home[0];g.position.z=v.home[1];g.rotation.y=v.home[2];v.poly=null;v.reviveN=0; }
   }
   if(full){r14Fixed=null;R14_TRAFFIC.initialized=false;R14_TRAFFIC.dir=1;R14_TRAFFIC.batch=0;}
   for(const b of anim.burnAt||[]){b.ramp=0;b.object.rotation.x=Math.PI;}
@@ -927,6 +962,19 @@ const r14FixedTankPolys = () => {
   if(hs.every(h=>(h.p??0)>0.995))r14Fixed=ps;
   return ps;
 };
+// Separate spawn-only geometry. Use the reviewer height band for vehicles; retain
+// the existing movement rules so low decorative debris does not rewrite the traffic layout.
+let r16SpawnFixed=null;
+const r16SpawnSolids=()=>{
+  const parked=new Set((anim.parkedCars||[]).map(p=>p.h));
+  const hs=[...(anim.obst||[]),...(anim.ruins||[]),...(anim.spawnDebris||[])].filter(h=>!parked.has(h));
+  let ps=r16SpawnFixed;
+  if(!ps){ ps=hs.map(h=>r14Slab(h.group,-0.1,2.6)).filter(p=>p.length); if(hs.every(h=>(h.p??0)>0.995))r16SpawnFixed=ps; }
+  const dynamic=[];
+  if(anim.monsterH){const p=r14Slab(anim.monsterH.group,-0.1,2.6,[anim.beam,anim.mouth,anim.roar,...(anim.rings||[])]);if(p.length)dynamic.push(p);}
+  if(anim.truck&&anim.truck.h.group.visible){const g=anim.truck.h.group;dynamic.push(r14Rect(g.position.x,g.position.z,g.rotation.y,1.4,-3.45,3.25));}
+  return ps.concat(dynamic);
+};
 const r14TankObstacles = () => {
   const a=r14FixedTankPolys().slice();
   if(anim.monsterH){const p=r14Slab(anim.monsterH.group,-0.1,2.0,[anim.beam,anim.roar,...(anim.rings||[])]);if(p.length)a.push(p);}
@@ -936,21 +984,26 @@ const r14TankObstacles = () => {
 const r14TryTankRevive = (r,tt,solids) => {
   if(!r.dead || tt<r.dead.clearAt)return false;
   r14RemoveShadow(r);
-  const others=solids.concat(r14TankSolids(r)), traffic=r14LiveCars().map(r14CarCurrent);
+  if(tt<(r.dead.retryAt??-Infinity))return false;
+  r.dead.retryAt=tt+0.25;
+  const others=solids.concat(r16SpawnSolids(),r14TankSolids(r)), traffic=r14LiveCars().map(r14CarCurrent);
   const Z=r.zone;
   for(let attempt=0;attempt<64;attempt++){
     const x=Z[0]+r.rng()*(Z[1]-Z[0]),z=Z[2]+r.rng()*(Z[3]-Z[2]),yaw=r.rng()*2*Math.PI;
     if(Math.hypot(x-r.dead.x,z-r.dead.z)<0.5)continue;
     const p=r14TankPoly(r,x,z,yaw);if(r14PolyHit(p)||!r14Free(p,others)||!r14Free(r14TankBodyPoly(r,x,z,yaw),traffic))continue;
     // Require at least one safe nearby pose and swept path, not just a safe isolated spawn.
-    const escapes=[[0.75,0],[-0.75,0],[0,0.75],[0,-0.75]].some(([dx,dz])=>{
-      const xx=x+dx,zz=z+dz;if(xx<Z[0]||xx>Z[1]||zz<Z[2]||zz>Z[3])return false;
-      const y=tkWrap(Math.atan2(-dx,-dz));
-      const full=hull2(p.concat(r14TankPoly(r,x,z,y),r14TankPoly(r,xx,zz,y)));
-      const body=hull2(r14TankBodyPoly(r,x,z,yaw).concat(r14TankBodyPoly(r,x,z,y),r14TankBodyPoly(r,xx,zz,y)));
-      return r14Free(full,others)&&r14Free(body,traffic)&&!r14PolyHit(full);
-    });if(!escapes)continue;
-    r.x=x;r.z=z;r.yaw=yaw;r.tx=x;r.tz=z;r.state='wait';r.wait=3.5+2*r.rng();r.moveT=0;r.flashT=-9;r.dead=null;r.h.group.visible=true;r14SetTank(r);
+    let exit=null;
+    for(const [dx,dz] of [[0.75,0],[-0.75,0],[0,0.75],[0,-0.75]]){
+      const xx=x+dx,zz=z+dz;if(xx<Z[0]||xx>Z[1]||zz<Z[2]||zz>Z[3])continue;
+      const y=tkWrap(Math.atan2(-dx,-dz)),delta=tkWrap(y-yaw),steps=Math.max(1,Math.ceil(Math.abs(delta)/(Math.PI/36)));
+      const fullPts=[],bodyPts=[];
+      for(let j=0;j<=steps;j++){const a=yaw+delta*j/steps;fullPts.push(...r14TankPoly(r,x,z,a));bodyPts.push(...r14TankBodyPoly(r,x,z,a));}
+      fullPts.push(...r14TankPoly(r,xx,zz,y));bodyPts.push(...r14TankBodyPoly(r,xx,zz,y));
+      const full=hull2(fullPts),body=hull2(bodyPts);
+      if(r14Free(full,others)&&r14Free(body,traffic)&&!r14PolyHit(full)){exit=[xx,zz];break;}
+    }if(!exit)continue;
+    r.x=x;r.z=z;r.yaw=yaw;r.tx=x;r.tz=z;r.state='wait';r.wait=3.5+2*r.rng();r.moveT=0;r.flashT=-9;r.reviveExit=exit;r.dead=null;r.h.group.visible=true;r14SetTank(r);
     const m=anim.loopShells.find(m=>m.ti===anim.tankRig.indexOf(r));if(m)m.nextT=tt+m.period*(0.85+0.3*jhash(m.ti*91+m.n+1,7));
     return true;
   }return false;
@@ -966,7 +1019,11 @@ const r14TryCarSpawn = (c,entry,obstacles) => {
     c.waiting=false;c.dead=null;c.route=null;c.routeT=-9;c.h.group.visible=true;r14SetCar(c,entry,z,yaw);return true;
   }return false;
 };
-const r15ReviveCar=(c,obstacles)=>{
+// R16: the normal wrap entry is not a fallback for a burned actor.
+const r15ReviveCar=(c,obstacles,tt)=>{
+  if(tt<(c.dead.retryAt??-Infinity))return false;
+  c.dead.retryAt=tt+0.25;
+  const spawnObstacles=obstacles.concat(r16SpawnSolids());
   const east=c.v>0,dir=Math.sign(c.v),z=east?LANE_E:LANE_W,yaw=dir*Math.PI/2;
   c.reviveN=(c.reviveN||0)+1;
   const rng=P2.rng(18000+anim.cars.indexOf(c)*10007+c.reviveN*97);
@@ -976,8 +1033,26 @@ const r15ReviveCar=(c,obstacles)=>{
     if(Math.hypot(x-c.dead.x,z-c.dead.z)<2)continue;
     if(r14LiveCars().some(o=>o!==c&&Math.sign(o.v)===dir&&Math.abs((o.x??o.x0)-x)<R14_FOLLOW_GAP))continue;
     const p=r14CarPoly(x,z,yaw),next=r14CarPoly(x+dir*0.75,z,yaw),sweep=hull2(p.concat(next));
-    if(r14PolyHit(sweep)||!r14Free(sweep,obstacles))continue;
+    if(r14PolyHit(sweep)||!r14Free(sweep,spawnObstacles))continue;
     c.waiting=false;c.dead=null;c.route=null;c.routeT=-9;c.h.group.visible=true;r14SetCar(c,x,z,yaw);return true;
+  }return false;
+};
+// Parked cars share off-road parking strips. A parallel car stays completely
+// outside z=9..17, and cannot block any tank's full all-yaw zone envelope.
+const R16_PARK_BANDS=[[-32,32,5.4,7.6],[-23,-11,-6.5,-3.5]];
+const r16ReviveParked=(p,tt)=>{
+  if(tt<(p.dead.retryAt??-Infinity))return false;
+  p.dead.retryAt=tt+0.25;p.reviveN=(p.reviveN||0)+1;
+  const rng=P2.rng(26000+anim.parkedCars.indexOf(p)*10007+p.reviveN*97);
+  const zones=anim.tankRig.map(r=>{const b=tankEnvelope(r.zone);return [[b.x0,b.z0],[b.x1,b.z0],[b.x1,b.z1],[b.x0,b.z1]];});
+  const obstacles=r16SpawnSolids().concat(r14VehiclePolys(p),zones);
+  for(let k=0;k<64;k++){
+    const band=R16_PARK_BANDS[Math.floor(rng()*R16_PARK_BANDS.length)];
+    const x=band[0]+rng()*(band[1]-band[0]),z=band[2]+rng()*(band[3]-band[2]),yaw=rng()<0.5?Math.PI/2:-Math.PI/2;
+    if(Math.hypot(x-p.dead.x,z-p.dead.z)<2)continue;
+    const poly=r14CarPoly(x,z,yaw),b=r14Bounds(poly);
+    if(b.z1>8.5||b.z0< -27||r14PolyHit(poly)||!r14Free(poly,obstacles))continue;
+    const g=p.h.group;g.position.x=x;g.position.z=z;g.rotation.y=yaw;g.updateWorldMatrix(true,true);p.poly=null;p.dead=null;g.visible=true;return true;
   }return false;
 };
 const r14UpdateVehicles = (tt,dt) => {
@@ -996,19 +1071,22 @@ const r14UpdateVehicles = (tt,dt) => {
     const old=[r.x,r.z,r.yaw],p0=r14TankPoly(r),fire0=r14ContactPoly(r,p0);roamStep(r,dt);
     const p1=r14TankPoly(r),sweep=hull2(p0.concat(p1));
     const bodySweep=hull2(r14TankBodyPoly(r,...old).concat(r14TankBodyPoly(r)));
-    if(!r14Free(sweep,fixed.concat(r14TankSolids(r)))||!r14Free(bodySweep,r14LiveCars().map(r14CarCurrent))){[r.x,r.z,r.yaw]=old;r.tx=r.x;r.tz=r.z;r.state='wait';r.wait=3.5+2*r.rng();r.moveT=0;}
+    // A stationary pose must not reset its wait clock every frame. Only reject attempted motion.
+    const moved=Math.hypot(r.x-old[0],r.z-old[1])>1e-9||Math.abs(tkWrap(r.yaw-old[2]))>1e-9;
+    if(moved&&(!r14Free(sweep,fixed.concat(r14TankSolids(r)))||!r14Free(bodySweep,r14LiveCars().map(r14CarCurrent)))){[r.x,r.z,r.yaw]=old;r.tx=r.x;r.tz=r.z;r.state='wait';r.wait=3.5+2*r.rng();r.moveT=0;r.reviveExit=null;}
     r14SetTank(r);if(R14_HAZ.active&&r14PolyHit(hull2(fire0.concat(r14ContactPoly(r,r14TankPoly(r))))))r14Burn(r,tt);
   }
   for(const p of [...(anim.parkedCars||[]),...(anim.staticPeople||[])])if(p.dead&&tt>=p.dead.clearAt){
     r14RemoveShadow(p);const g=p.h.group;
-    const safe=p.kind==='parked'?!r14PolyHit(r14ParkedPoly(p))&&r14Free(r14ParkedPoly(p),r14VehiclePolys(p)):!r14PointHit(g.position.x,g.position.z,0,0.8,0.45);
+    if(p.kind==='parked'){r16ReviveParked(p,tt);continue;}
+    const safe=!r14PointHit(g.position.x,g.position.z,0,0.8,0.45);
     if(safe){p.dead=null;g.visible=true;}
   }
   // No global batching; only the local parked-car bypass may require yielding.
   const cars=anim.cars.slice().sort((a,b)=>Math.sign(a.v)===Math.sign(b.v)?Math.sign(a.v)*((b.x??b.x0)-(a.x??a.x0)):b.v-a.v);
   for(const c of cars){
     const east=c.v>0,entry=east?-50:50,others=r14VehiclePolys(c);
-    if(c.dead){if(tt<c.dead.clearAt){if(c.dead.shadow)c.dead.shadow.visible=true;continue;}r14RemoveShadow(c);if(!r15ReviveCar(c,others.concat(fixed)))continue;}
+    if(c.dead){if(tt<c.dead.clearAt){if(c.dead.shadow)c.dead.shadow.visible=true;continue;}r14RemoveShadow(c);if(!r15ReviveCar(c,others.concat(fixed),tt))continue;}
     if(c.x===undefined&&!c.dead&&!c.waiting){
       const pose=r14CarPose(c,c.x0,r14BypassZ(east,c.x0));
       if(r14Free(r14CarPoly(...pose),others)&&!r14PolyHit(r14CarPoly(...pose))){r14SetCar(c,...pose);}
@@ -1112,7 +1190,7 @@ const jhash = (k, m) => { const v = Math.sin(k * 127.1 + m * 311.7) * 43758.5453
 // what must touch the surface - missile tip 2.9*0.8=2.32, shell tip 1.25*0.85=1.06).
 const _ray = new THREE.Raycaster(); let _solids = null;
 const meshHit = (from, aim, fallback = true) => {
-  if (!_solids) { const skip = new Set([anim.beam, anim.roar, ...(anim.rings || [])]); _solids = [];
+  if (!_solids) { const skip = new Set([anim.beam, anim.mouth, anim.roar, ...(anim.rings || [])]); _solids = [];
     const walk = (o) => { if (skip.has(o)) return; if (o.isMesh) _solids.push(o); o.children.forEach(walk); }; walk(monster); }
   const dir = aim.clone().sub(from).normalize(); monster.updateWorldMatrix(true, true); _ray.set(from, dir);
   const h = _ray.intersectObjects(_solids, false)[0];
@@ -1588,7 +1666,15 @@ if (!flags.TEST) {
     const poseK = sstep(0.25, 0.97, anim.monsterH ? anim.monsterH.p : openK);
     if (anim.head) anim.head.rotation.y = poseK * SWEEP_AMP * breath * Math.sin((cyc - 11.0 - D) * SWEEP_W);   // round 5: small side-to-side sweep while breathing
     if (anim.head) anim.head.rotation.x = poseK * (-0.38 * raise + 0.52 * breath);
-    if (anim.jaw) anim.jaw.rotation.x = poseK * (0.25 + 0.85 * raise);
+    // Jaw opens throughout the charge, holds through the unchanged beam window, then closes.
+    const jawK=sstep(8.95,18.85,cyc)*(1-sstep(23.9,25.0,cyc));
+    if(anim.jaw)anim.jaw.rotation.x=poseK*0.72*jawK;
+    if(anim.mouth){
+      const charge=sstep(8.95,18.85,cyc),k=charge*(1-sstep(19.4,19.7,cyc));
+      anim.mouth.visible=live&&poseK>0.97&&k>0.001;
+      anim.mouth.scale.setScalar(Math.max(0.001,poseK*(0.25+0.75*charge)));
+      anim.mouthCard.userData.setGlow(0.55*k);
+    }
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
     (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + D + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 15.1 - lt * 2.4 * breath; } });   // ring y is in upper-pivot space: 21.3 - 6.2
     // CHARGE-UP, physical not luminous (MAX, 2026-12-18: no glow wave - the spines themselves grow):
@@ -1664,7 +1750,7 @@ if (!flags.TEST) {
     if (anim.beam) anim.beam.visible = false;
     anim.tankRig.forEach((r, i) => {
       [r.x, r.z, r.yaw] = r.home; r.tx = r.x; r.tz = r.z; r.rng = P2.rng(5200 + i * 17);
-      r.state = 'wait'; r.wait = 1.2 + i * 0.8; r.moveT=0; r.flashT = -9;
+      r.state = 'wait'; r.wait = 1.2 + i * 0.8; r.moveT=0; r.flashT = -9;r.reviveExit=null;
       r.h.group.position.x = r.x; r.h.group.position.z = r.z; r.h.group.rotation.y = r.yaw;
       tkAim(r.x, r.z, r.yaw, r.aim); r.tip = [r.aim[3], 1.4, r.aim[4]];
       r.h.tg.rotation.y = 0; // hinge is reset flat; the live driver aims after it stands
@@ -1672,7 +1758,9 @@ if (!flags.TEST) {
     for (const m of anim.loopShells) { m.state = m.t = m.n = 0; m.hit = false; m.nextT = 5.0 + m.ti * 1.3; m.g.visible = m.boom.visible = false; }
     for (const f of anim.flashes) f.visible = false;
     for (const m of anim.missiles) { m.cur = -1; m.boomed = false; m.g.visible = false; if (m.boom) m.boom.visible = false; }
-    r14ResetDeaths(true); r14ClearHazards();
+    r14ResetDeaths(true); r14ClearHazards();r16SpawnFixed=null;
+    if(anim.mouth)anim.mouth.visible=false;
+    if(anim.jaw)anim.jaw.rotation.x=0;
     for (const card of chargeCards) card.visible=false;
     if (anim.runners) { const R=anim.runners; R.started=false; R.obs=R.mon=null; R.monT=-9; R.im.visible=false; }
     if (anim.truck) { const TR=anim.truck; TR.latched=false; TR.sc=0; TR.h.group.visible=false; TR.h.group.position.x=TRK.XS; TR.h.group.position.z=TRK.ZA; TR.h.group.rotation.y=-Math.PI/2; for (const m of [...TR.ribbons,...TR.splash]) m.visible=false; }
