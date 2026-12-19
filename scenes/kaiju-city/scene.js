@@ -475,7 +475,7 @@ const tank = (x, z, yaw, firing = false) => {
 // R10-05 (GPT): the obstacle is now the WHOLE tank - hull 2.5 wide, z -2.1..+1.3, and the barrel to its true tip at local z -3.65 (block 2.3 long from z -1.35); the footprint
 // is kept as one conservative rectangle (x +-1.25, z -3.65..+1.3) rotated by the tank's yaw. The near-edge tanks sit at z 17.7 (hull rear 19.2); the left one at x -30 so its rear keeps 0.6 from the ruin card behind it (measured, R10-04).
 const TANK_FOOT = { x: 1.25, zf: -3.65, zr: 1.3 };
-const TANKS = [[-30, 17.7, 0.15, true], [-3, 8.3, -0.15, true], [14.5, 17.7, -0.1, true]];   // round 12: all five fire; B moved 1.3 north (9.6 -> 8.3) so its rear (z 9.6) stays clear of the east lane wherever it drives
+const TANKS = [[-23, -8.75, 0.15, true], [-0.5, -19, -0.15, true], [25.5, -7.75, -0.1, true]]; // match TK_HOME before the first hinge opens
 const OBS = [];   // world-space AABB of each tank footprint, for the car detours
 for (const [tx, tz, ty, fire] of TANKS) {
   tank(tx, tz, ty, !!fire);
@@ -525,20 +525,23 @@ tank(-17, 1, -1.37, true); tank(16.2, -1.5, 1.48, true);
 // monster's feet and tail) and the whole roam is re-measured for clearances in verification.
 const TK_W = 1.2, TK_V = 1.3;   // pivot rate (rad/s) and drive speed (u/s), as round 12
 const tkWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-const TK_ZONE = [   // [x0, x1, z0, z1] the tank CENTRE may reach; the hull reaches up to 2.45 further (corner), the barrel tip up to 3.65
-  [-24.5, -18.5, 17.0, 18.5],   // R14 R13-01: trim west edge to home x; ruin16 clearance pending actual mesh rescan
-  [-8.5, 2.5, 6.75, 8.8],        // R14 R13-01: raise north limit 0.2 to avoid muzzle/monster contact
-  [8.5, 20.25, 17.0, 18.25],    // R14 R13-01: trim east and high-z edges for ruin30; pending actual mesh rescan
-  [-21.0, -12.5, 0.6, 4.0],     // D: the west side street (parked car at (-17.2,-4) reaches z -2.2, hull min z 0.6 - 2.45 = -1.85; tower (-28,-1) face x -23.9, hull min x -21 - 2.45 = -23.45)
-  [13.5, 20.5, -1.9, 1.2],      // E: east of the plaza (the parked fire engine spans z -11.35..-4.65 at x 13.25..15.95; hull min z -1.9 - 2.45 = -4.35; parked car (16,6.5) face z ~4.6, hull max z 1.2 + 2.45 = 3.65)
+// MAX: keep the padded hull/turret base outside the avenue; barrels may overhang.
+const TK_ZONE = [
+  [-24, -21, -9.5, -8], // A: west inter-building gap
+  [-2, 1, -21, -17.5], // B: north plaza
+  [24, 27, -8.5, -7], // C: east gap, south of engine route
+  [-21.0, -12.5, 0.6, 4.0],   // D: unchanged
+  [13.5, 20.5, -1.9, 1.2],    // E: unchanged
 ];
 const roamPick = (r) => {   // a new target point in the zone, at least 2.2 away (else the leg would be all pivot, no drive)
   const Z = r.zone; let px = r.x, pz = r.z;
   for (let k = 0; k < 16; k++) { px = Z[0] + r.rng() * (Z[1] - Z[0]); pz = Z[2] + r.rng() * (Z[3] - Z[2]); if (Math.hypot(px - r.x, pz - r.z) >= 2.2) break; }
-  r.tx = px; r.tz = pz; r.state = 'pivot';
+  r.tx = px; r.tz = pz; r.state = 'pivot'; r.moveT = 0;
 };
 const roamStep = (r, dt) => {   // tracked movement only: a leg is a pure pivot or a pure straight drive, never a car-style curve
   if (r.state === 'wait') { r.wait -= dt; if (r.wait <= 0) roamPick(r); return; }
+  r.moveT = (r.moveT || 0) + dt;
+  if (r.moveT >= 4) { r.state='wait'; r.wait=3.5+2*r.rng(); return; }
   if (r.state === 'pivot') {
     const want = Math.atan2(-(r.tx - r.x), -(r.tz - r.z)), d = tkWrap(want - r.yaw), rate = TK_W * Math.min(1, Math.abs(d) / 0.5 + 0.2);
     r.yaw += Math.max(-rate * dt, Math.min(rate * dt, d));
@@ -546,7 +549,7 @@ const roamStep = (r, dt) => {   // tracked movement only: a leg is a pure pivot 
     return;
   }
   const dist = Math.hypot(r.tx - r.x, r.tz - r.z);
-  if (dist < 0.1) { r.state = 'wait'; r.wait = 0.4 + r.rng() * 0.9; return; }
+  if (dist < 0.1) { r.state = 'wait'; r.wait = 3.5 + 2*r.rng(); return; }
   const v = TK_V * Math.min(1, dist / 1.4 + 0.15);
   const step=Math.min(dist,v*dt); r.x+=(r.tx-r.x)*step/dist; r.z+=(r.tz-r.z)*step/dist; // exact straight leg, no boundary-clamp deadlock
   r.x = Math.max(r.zone[0], Math.min(r.zone[1], r.x)); r.z = Math.max(r.zone[2], Math.min(r.zone[3], r.z));
@@ -556,7 +559,7 @@ const tkAim = (x, z, yw, o) => {   /* world turret heading (forward = local -z) 
   const px = x - 0.5 * Math.sin(yw), pz = z - 0.5 * Math.cos(yw), ya = Math.atan2(-(MON_AIM[0] - px), -(MON_AIM[1] - pz));
   o[0] = px; o[1] = pz; o[2] = ya; o[3] = px - TK_TIP * Math.sin(ya); o[4] = pz - TK_TIP * Math.cos(ya); return o;
 };
-const TK_HOME = [[-24.5, 17.7, 0.15], [-3, 8.3, -0.15], [14.5, 17.7, -0.1], [-17, 1, -1.37], [16.2, -1.5, 1.48]];
+const TK_HOME = [[-23, -8.75, 0.15], [-0.5, -19, -0.15], [25.5, -7.75, -0.1], [-17, 1, -1.37], [16.2, -1.5, 1.48]];
 anim.tankRig = anim.tanks.map((h, i) => ({ h, home: TK_HOME[i], zone: TK_ZONE[i], rng: P2.rng(5200 + i * 17), x: TK_HOME[i][0], z: TK_HOME[i][1], yaw: TK_HOME[i][2], state: 'wait', wait: 1.2 + i * 0.8, tx: TK_HOME[i][0], tz: TK_HOME[i][1], flashT: -9, aim: [0, 0, 0, 0, 0], tip: [0, 1.4, 0] }));
 // the car detours (laneOwn) keep working on a STATIC rectangle per tank: the envelope of everything its HULL
 // (x +-1.25, z -2.1..+1.3, sampled over every heading) and its turret's barrel tip can sweep inside its whole ZONE
@@ -578,7 +581,9 @@ const tankEnvelope = (Z) => {
 {
   anim.tankRig.forEach((r, i) => {
     tkAim(r.home[0], r.home[1], r.home[2], r.aim);
-    OBS[i] = { ...tankEnvelope(r.zone), muzzle: [r.aim[3], r.aim[4]] };
+    // Road planning uses hull/turret-base bounds only; full tankEnvelope remains available for geometry audits.
+    const R = Math.hypot(1.25 + TK_BODY_PAD, 2.1 + TK_BODY_PAD), Z = r.zone;
+    OBS[i] = { x0: Z[0]-R, x1: Z[1]+R, z0: Z[2]-R, z1: Z[3]+R, muzzle: [r.aim[3], r.aim[4]] };
     r.tip = [r.aim[3], 1.4, r.aim[4]];
     r.h.group.position.x=r.x; r.h.group.position.z=r.z; r.h.group.rotation.y=r.yaw;
   });
@@ -708,7 +713,7 @@ const worldHull = (grp, yMax = 1e9, skip = null) => {   // visible meshes only; 
   return hull2(pts);
 };
 // ---------- R14 shared fire contact, projected paper silhouettes and vehicle safety ----------
-const R14_CLEAR = 3.0, R14_SHADOW_Y = 0.22, R14_RUN_RADIUS = 1.30, R14_VEH_GAP = 0.10;
+const R14_CLEAR = 8.0, R14_SHADOW_Y = 0.22, R14_RUN_RADIUS = 1.30, R14_VEH_GAP = 0.10;
 const R14_HAZ = { ground: [], flame: [], beam: [], beamTriangles: [], previous: new Map(), clearAt: 0, tt: 0, cyc: 0, active: false };
 const r14Rect = (x,z,yaw,hw,z0,z1) => {
   const c=Math.cos(yaw),s=Math.sin(yaw);
@@ -719,6 +724,12 @@ const r14TankPoly = (r,x=r.x,z=r.z,yaw=r.yaw) => {
   return hull2(r14Rect(x,z,yaw,1.25+TK_BODY_PAD,-2.1-TK_BODY_PAD,1.3+TK_BODY_PAD)
     .concat(r14Rect(a[0],a[1],a[2],0.75+TK_BODY_PAD,-0.85-TK_BODY_PAD,0.85+TK_BODY_PAD),
       r14Rect(a[0],a[1],a[2],0.15+TK_GUN_PAD,-TK_TIP-TK_GUN_PAD,TK_GUN_PAD)));
+};
+// MAX: barrel overhang above moving cars is allowed; keep hull and turret base as road solids.
+const r14TankBodyPoly = (r,x=r.x,z=r.z,yaw=r.yaw) => {
+  const a=tkAim(x,z,yaw,[]);
+  return hull2(r14Rect(x,z,yaw,1.25+TK_BODY_PAD,-2.1-TK_BODY_PAD,1.3+TK_BODY_PAD)
+    .concat(r14Rect(a[0],a[1],a[2],0.75+TK_BODY_PAD,-0.85-TK_BODY_PAD,0.85+TK_BODY_PAD)));
 };
 const r14CarPoly = (x,z,yaw) => r14Rect(x,z,yaw,CAR_HW+CAR_PAD,-CAR_HL-CAR_PAD,1.74+CAR_PAD);
 const r14Bounds = p => {
@@ -837,8 +848,8 @@ let r14Fixed=null;
 const r14ResetDeaths = (full) => {
   for(const v of r14Vehicles()) {
     r14RemoveShadow(v);v.dead=null;v.h.group.visible=true;
-    if(full&&v.v!==undefined){v.x=undefined;v.waiting=false;v.finished=false;v.route=null;v.routeT=-9;v.h.group.position.x=v.x0;v.h.group.position.z=v.laneZ;v.h.group.rotation.y=Math.sign(v.v)*Math.PI/2;}
-    else if(v.v!==undefined){v.route=null;v.routeT=-9;if(v.waiting||v.finished||(R14_TRAFFIC.shared&&Math.sign(v.v)!==R14_TRAFFIC.dir))v.h.group.visible=false;}
+    if(full&&v.v!==undefined){v.x=undefined;v.waiting=false;v.finished=false;v.route=null;v.routeT=-9;v.reviveN=0;v.h.group.position.x=v.x0;v.h.group.position.z=v.laneZ;v.h.group.rotation.y=Math.sign(v.v)*Math.PI/2;}
+    else if(v.v!==undefined){v.route=null;v.routeT=-9;if(v.waiting)v.h.group.visible=false;}
     if(full&&v.kind==='parked')v.poly=null;
   }
   if(full){r14Fixed=null;R14_TRAFFIC.initialized=false;R14_TRAFFIC.dir=1;R14_TRAFFIC.batch=0;}
@@ -853,27 +864,23 @@ const r14LiveCars = () => anim.cars.filter(c=>!c.dead&&!c.waiting&&c.h.group.vis
 const r14CarCurrent = c => {const g=c.h.group;return r14CarPoly(g.position.x,g.position.z,g.rotation.y);};
 const r14LiveTanks = () => anim.tankRig.filter(r=>!r.dead&&r.h.group.visible);
 const r14ParkedLive = () => (anim.parkedCars||[]).filter(p=>!p.dead&&p.h.group.visible);
-const r14VehiclePolys = except => [...r14LiveTanks().filter(r=>r!==except).map(r=>r14TankPoly(r)),...r14LiveCars().filter(c=>c!==except).map(r14CarCurrent),...r14ParkedLive().filter(p=>p!==except).map(r14ParkedPoly)];
+const r14VehiclePolys = except => [...r14LiveTanks().filter(r=>r!==except).map(r=>except?.v!==undefined?r14TankBodyPoly(r):r14TankPoly(r)),...r14LiveCars().filter(c=>c!==except).map(r14CarCurrent),...r14ParkedLive().filter(p=>p!==except).map(r14ParkedPoly)];
+// For tank motion/revival, compare the full tank against all non-traffic solids and the body against moving cars.
+const r14TankSolids = r => [...r14LiveTanks().filter(o=>o!==r).map(o=>r14TankPoly(o)),...r14ParkedLive().map(r14ParkedPoly)];
 const r14Free = (p,obstacles,margin=R14_VEH_GAP) => !obstacles.some(q=>r14Near(p,q,margin));
-// The conservative zone envelopes can force both nominal lanes into one corridor.
-// When that happens, use alternating one-direction batches rather than head-on deadlock.
-const R14_TRAFFIC={shared:false,initialized:false,dir:1,batch:0};
+// No whole-road direction batches. The parked car at (30,11.5) still occupies the east lane.
+// Preserve it and give the short bypass an exclusive opposing-direction entry gate; cars stay visible.
+const R14_TRAFFIC={shared:false,initialized:false,dir:1,batch:0}; // legacy audit fields, never enabled
 const R14_ROUTE_X=0.5,R14_ROUTE_Z=0.2,R14_ROUTE_HORIZON=14,R14_ROUTE_REFRESH=0.75,R14_FOLLOW_GAP=5.5;
-const r14RoadPolys=()=>[...r14LiveTanks().map(r=>r14TankPoly(r)),...r14ParkedLive().map(r14ParkedPoly)];
+const R14_BYPASS_LO=16,R14_BYPASS_HI=44;
+const r14RoadPolys=()=>[...r14LiveTanks().map(r=>r14TankBodyPoly(r)),...r14ParkedLive().map(r14ParkedPoly)];
+const r14BypassZ=(east,x)=>east?LANE_E+2.9*ss3(20,26,x)*(1-ss3(34,40,x)):LANE_W;
+const r14InBypass=x=>x>R14_BYPASS_LO&&x<R14_BYPASS_HI;
+const r14Yield=(c,x)=>!r14InBypass(c.x)&&r14InBypass(x)&&r14LiveCars().some(o=>o!==c&&Math.sign(o.v)!==Math.sign(c.v)&&r14InBypass(o.x??o.x0));
 const r14InitTraffic=()=>{
   if(R14_TRAFFIC.initialized)return;
-  R14_TRAFFIC.initialized=true;
-  R14_TRAFFIC.shared=false;
-  for(let x=-50;x<=50;x+=0.5){const e=lanePlan(true,x),w=lanePlan(false,x);if(e.blocked||w.blocked||w.z-e.z<OPP_GAP-1e-6){R14_TRAFFIC.shared=true;break;}}
-  R14_TRAFFIC.dir=1;R14_TRAFFIC.batch=0;
-  for(const c of anim.cars){c.finished=false;c.route=null;c.routeT=-9;if(R14_TRAFFIC.shared&&c.v<0){c.waiting=true;c.x=50;c.z=LANE_W;c.yaw=-Math.PI/2;r14SetCar(c,50,LANE_W,-Math.PI/2);c.h.group.visible=false;}}
-};
-const r14AdvanceBatch=()=>{
-  const T=R14_TRAFFIC;if(!T.shared)return;
-  const active=anim.cars.filter(c=>Math.sign(c.v)===T.dir);
-  if(!active.length||!active.every(c=>c.finished))return;
-  T.dir=-T.dir;T.batch++;
-  for(const c of anim.cars)if(Math.sign(c.v)===T.dir){c.finished=false;c.waiting=true;c.route=null;c.routeT=-9;}
+  R14_TRAFFIC.initialized=true;R14_TRAFFIC.shared=false;
+  for(const c of anim.cars){c.finished=false;c.route=null;c.routeT=-9;}
 };
 // Monotone short-horizon lattice. Each edge is checked as a swept, yawed car footprint against
 // current tanks and parked cars. This is planning only; the live step below checks ALL vehicles again.
@@ -929,23 +936,48 @@ const r14TankObstacles = () => {
 const r14TryTankRevive = (r,tt,solids) => {
   if(!r.dead || tt<r.dead.clearAt)return false;
   r14RemoveShadow(r);
-  const others=solids.concat(r14VehiclePolys(r));
-  for(const [x,z,yaw] of [[r.x,r.z,r.yaw],r.home]){
-    const p=r14TankPoly(r,x,z,yaw);if(r14PolyHit(p)||!r14Free(p,others))continue;
-    r.x=x;r.z=z;r.yaw=yaw;r.tx=x;r.tz=z;r.state='wait';r.wait=0.4;r.flashT=-9;r.dead=null;r.h.group.visible=true;r14SetTank(r);
+  const others=solids.concat(r14TankSolids(r)), traffic=r14LiveCars().map(r14CarCurrent);
+  const Z=r.zone;
+  for(let attempt=0;attempt<64;attempt++){
+    const x=Z[0]+r.rng()*(Z[1]-Z[0]),z=Z[2]+r.rng()*(Z[3]-Z[2]),yaw=r.rng()*2*Math.PI;
+    if(Math.hypot(x-r.dead.x,z-r.dead.z)<0.5)continue;
+    const p=r14TankPoly(r,x,z,yaw);if(r14PolyHit(p)||!r14Free(p,others)||!r14Free(r14TankBodyPoly(r,x,z,yaw),traffic))continue;
+    // Require at least one safe nearby pose and swept path, not just a safe isolated spawn.
+    const escapes=[[0.75,0],[-0.75,0],[0,0.75],[0,-0.75]].some(([dx,dz])=>{
+      const xx=x+dx,zz=z+dz;if(xx<Z[0]||xx>Z[1]||zz<Z[2]||zz>Z[3])return false;
+      const y=tkWrap(Math.atan2(-dx,-dz));
+      const full=hull2(p.concat(r14TankPoly(r,x,z,y),r14TankPoly(r,xx,zz,y)));
+      const body=hull2(r14TankBodyPoly(r,x,z,yaw).concat(r14TankBodyPoly(r,x,z,y),r14TankBodyPoly(r,xx,zz,y)));
+      return r14Free(full,others)&&r14Free(body,traffic)&&!r14PolyHit(full);
+    });if(!escapes)continue;
+    r.x=x;r.z=z;r.yaw=yaw;r.tx=x;r.tz=z;r.state='wait';r.wait=3.5+2*r.rng();r.moveT=0;r.flashT=-9;r.dead=null;r.h.group.visible=true;r14SetTank(r);
     const m=anim.loopShells.find(m=>m.ti===anim.tankRig.indexOf(r));if(m)m.nextT=tt+m.period*(0.85+0.3*jhash(m.ti*91+m.n+1,7));
     return true;
   }return false;
 };
 const r14CarPose = (c,x,z) => {
-  const east=c.v>0,dir=Math.sign(c.v),slope=(laneZ(east,x+0.3)-laneZ(east,x-0.3))/0.6;
+  const east=c.v>0,dir=Math.sign(c.v),slope=(r14BypassZ(east,x+0.3)-r14BypassZ(east,x-0.3))/0.6;
   return [x,z,Math.atan2(dir,dir*slope)];
 };
 const r14TryCarSpawn = (c,entry,obstacles) => {
-  const east=c.v>0,z0=laneZ(east,entry),yaw=Math.sign(c.v)*Math.PI/2;
-  for(const z of [z0,east?LANE_E:LANE_W,ROAD_LO,ROAD_HI]){
+  const east=c.v>0,z0=r14BypassZ(east,entry),yaw=Math.sign(c.v)*Math.PI/2;
+  for(const z of [z0]){ // never spawn into an opposing lane
     const p=r14CarPoly(entry,z,yaw);if(r14PolyHit(p)||!r14Free(p,obstacles))continue;
     c.waiting=false;c.dead=null;c.route=null;c.routeT=-9;c.h.group.visible=true;r14SetCar(c,entry,z,yaw);return true;
+  }return false;
+};
+const r15ReviveCar=(c,obstacles)=>{
+  const east=c.v>0,dir=Math.sign(c.v),z=east?LANE_E:LANE_W,yaw=dir*Math.PI/2;
+  c.reviveN=(c.reviveN||0)+1;
+  const rng=P2.rng(18000+anim.cars.indexOf(c)*10007+c.reviveN*97);
+  for(let k=0;k<64;k++){
+    const x=-46+rng()*92;
+    if(x>=R14_BYPASS_LO-4&&x<=R14_BYPASS_HI+4)continue;
+    if(Math.hypot(x-c.dead.x,z-c.dead.z)<2)continue;
+    if(r14LiveCars().some(o=>o!==c&&Math.sign(o.v)===dir&&Math.abs((o.x??o.x0)-x)<R14_FOLLOW_GAP))continue;
+    const p=r14CarPoly(x,z,yaw),next=r14CarPoly(x+dir*0.75,z,yaw),sweep=hull2(p.concat(next));
+    if(r14PolyHit(sweep)||!r14Free(sweep,obstacles))continue;
+    c.waiting=false;c.dead=null;c.route=null;c.routeT=-9;c.h.group.visible=true;r14SetCar(c,x,z,yaw);return true;
   }return false;
 };
 const r14UpdateVehicles = (tt,dt) => {
@@ -963,7 +995,8 @@ const r14UpdateVehicles = (tt,dt) => {
     if(r.dead){r14TryTankRevive(r,tt,fixed);continue;}
     const old=[r.x,r.z,r.yaw],p0=r14TankPoly(r),fire0=r14ContactPoly(r,p0);roamStep(r,dt);
     const p1=r14TankPoly(r),sweep=hull2(p0.concat(p1));
-    if(!r14Free(sweep,fixed.concat(r14VehiclePolys(r)))){[r.x,r.z,r.yaw]=old;r.tx=r.x;r.tz=r.z;r.state='wait';r.wait=0.4;}
+    const bodySweep=hull2(r14TankBodyPoly(r,...old).concat(r14TankBodyPoly(r)));
+    if(!r14Free(sweep,fixed.concat(r14TankSolids(r)))||!r14Free(bodySweep,r14LiveCars().map(r14CarCurrent))){[r.x,r.z,r.yaw]=old;r.tx=r.x;r.tz=r.z;r.state='wait';r.wait=3.5+2*r.rng();r.moveT=0;}
     r14SetTank(r);if(R14_HAZ.active&&r14PolyHit(hull2(fire0.concat(r14ContactPoly(r,r14TankPoly(r))))))r14Burn(r,tt);
   }
   for(const p of [...(anim.parkedCars||[]),...(anim.staticPeople||[])])if(p.dead&&tt>=p.dead.clearAt){
@@ -971,25 +1004,22 @@ const r14UpdateVehicles = (tt,dt) => {
     const safe=p.kind==='parked'?!r14PolyHit(r14ParkedPoly(p))&&r14Free(r14ParkedPoly(p),r14VehiclePolys(p)):!r14PointHit(g.position.x,g.position.z,0,0.8,0.45);
     if(safe){p.dead=null;g.visible=true;}
   }
-  r14AdvanceBatch();
-  const road=r14RoadPolys();
+  // No global batching; only the local parked-car bypass may require yielding.
   const cars=anim.cars.slice().sort((a,b)=>Math.sign(a.v)===Math.sign(b.v)?Math.sign(a.v)*((b.x??b.x0)-(a.x??a.x0)):b.v-a.v);
   for(const c of cars){
     const east=c.v>0,entry=east?-50:50,others=r14VehiclePolys(c);
-    if(c.dead){if(tt<c.dead.clearAt){if(c.dead.shadow)c.dead.shadow.visible=true;continue;}r14RemoveShadow(c);c.waiting=true;}
-    if(R14_TRAFFIC.shared&&(Math.sign(c.v)!==R14_TRAFFIC.dir||c.finished))continue;
+    if(c.dead){if(tt<c.dead.clearAt){if(c.dead.shadow)c.dead.shadow.visible=true;continue;}r14RemoveShadow(c);if(!r15ReviveCar(c,others.concat(fixed)))continue;}
     if(c.x===undefined&&!c.dead&&!c.waiting){
-      const pose=r14CarPose(c,c.x0,laneOwn(east,c.x0,road.map(r14Bounds)).z);
+      const pose=r14CarPose(c,c.x0,r14BypassZ(east,c.x0));
       if(r14Free(r14CarPoly(...pose),others)&&!r14PolyHit(r14CarPoly(...pose))){r14SetCar(c,...pose);}
       else {c.waiting=true;c.h.group.visible=false;}
     }
     if(c.waiting){if(r14LiveCars().some(o=>o!==c&&Math.sign(o.v)===Math.sign(c.v)&&Math.abs((o.x??o.x0)-entry)<R14_FOLLOW_GAP))continue;if(!r14TryCarSpawn(c,entry,others))continue;}
     const x=c.x+c.v*dt;
     if(r14LiveCars().some(o=>o!==c&&Math.sign(o.v)===Math.sign(c.v)&&Math.sign(c.v)*((o.x??o.x0)-c.x)>0&&Math.sign(c.v)*((o.x??o.x0)-x)<R14_FOLLOW_GAP))continue;
-    if(x>50||x< -50){c.waiting=true;c.h.group.visible=false;c.route=null;if(R14_TRAFFIC.shared)c.finished=true;else r14TryCarSpawn(c,entry,others);continue;}
-    if(dt<=0)continue;
-    const old=r14CarCurrent(c),fire0=r14ContactPoly(c,old),zTarget=r14RouteTarget(c,x,tt,road);
-    if(zTarget===null)continue; // no safe route even in the live geometry: wait and replan
+    if(x>50||x< -50){c.waiting=true;c.h.group.visible=false;c.route=null;r14TryCarSpawn(c,entry,others);continue;}
+    if(dt<=0||r14Yield(c,x))continue;
+    const old=r14CarCurrent(c),fire0=r14ContactPoly(c,old),zTarget=r14BypassZ(east,x);
     const z=Math.max(ROAD_LO,Math.min(ROAD_HI,zTarget)),yaw=Math.atan2(x-c.x,z-c.z),p=r14CarPoly(x,z,yaw),sweep=hull2(old.concat(p));
     if(!r14Free(sweep,others))continue; // includes same-direction following distance and live tank moves
     r14SetCar(c,x,z,yaw);if(R14_HAZ.active&&r14PolyHit(hull2(fire0.concat(r14ContactPoly(c,p)))))r14Burn(c,tt);
@@ -1012,28 +1042,29 @@ const runnerNear = (R, x, z) => { let m = 1e9; for (const o of R.obs) { polyNear
 const runnerStatics = (R) => { const L = R.obs.slice(); if (R.mon) L.push({ poly: R.mon }); if (R.truckPoly) L.push({ poly: R.truckPoly }); for (const q of R.tkPolys) L.push({ poly: q }); for (const p of anim.parkedCars || []) if (!p.dead && p.h.group.visible) L.push({ poly: r14ParkedPoly(p) }); return L; };
 const runnerSolids = (R) => { const L = runnerStatics(R); R.carPolys.forEach((q, i) => L.push({ poly: q, k: 2.2, inf: 5.5, ci: R.carInfo[i] })); return L; };   // steering also dodges the five driving cars (round 11), each as its body plus a 3.4 lead in its direction of travel
 const runnerFree = (R, x, z, margin) => { for (const o of runnerStatics(R)) { polyNear(o.poly, x, z, _ro); if (_ro[0] < margin) return false; } return true; };
-const runnerGoal = (R, a) => {   // a random free point to run to (at least 10 away) with a clear straight line to it, so nobody is sent into a dead-end slot between two walls
+const runnerGoal = (R, a, strict=false) => {   // strict on new spawns: only accept a clear route
   let fb = null;
   for (let k = 0; k < 40; k++) {
     const inV = a.rng() < RUN_P, gx = inV ? RUN_VIEW.x0 + a.rng() * (RUN_VIEW.x1 - RUN_VIEW.x0) : RUN_B.x0 + 1 + a.rng() * (RUN_B.x1 - RUN_B.x0 - 2), gz = inV ? RUN_VIEW.z0 + a.rng() * (RUN_VIEW.z1 - RUN_VIEW.z0) : RUN_B.z0 + 1 + a.rng() * (RUN_B.z1 - RUN_B.z0 - 2), L = Math.hypot(gx - a.x, gz - a.z);
     if (L < 10 || !runnerFree(R, gx, gz, RUN_M + 1.5)) continue;
     if (!fb) fb = [gx, gz];
     let clear = true; for (let d = 1.5; d < L && clear; d += 1.5) clear = runnerFree(R, a.x + (gx - a.x) * d / L, a.z + (gz - a.z) * d / L, RUN_M * 0.9);
-    if (clear) { a.gx = gx; a.gz = gz; return; }
+    if (clear) { a.gx = gx; a.gz = gz; return true; }
   }
-  if (fb) { a.gx = fb[0]; a.gz = fb[1]; }
+  if (!strict && fb) { a.gx = fb[0]; a.gz = fb[1]; } return false;
 };
-const runnerNew = (R, i, first) => {   // a runner at a free spot (a replacement: away from the fires too), heading anywhere, with a destination
+const runnerNew = (R, i, first, previous=null) => {   // safe random replacement, never at the death point
   const a = { rng: P2.rng(4300 + i + 97 * R.resp), x: 0, z: 0, hx: 1, hz: 0, v: RUN_V0 + RUN_VR * ((i * 0.37 + R.resp * 0.21) % 1), gx: 0, gz: 0, px: 0, pz: 0, pt: 0, born: first ? -9 : R.t }, rr = first ? R.rr : a.rng;
   let found = false;
   for (let k = 0; k < 80; k++) {
     const inV = rr() < RUN_P; a.x = inV ? RUN_VIEW.x0 + rr() * (RUN_VIEW.x1 - RUN_VIEW.x0) : RUN_B.x0 + 2 + rr() * (RUN_B.x1 - RUN_B.x0 - 4); a.z = inV ? RUN_VIEW.z0 + rr() * (RUN_VIEW.z1 - RUN_VIEW.z0) : RUN_B.z0 + 2 + rr() * (RUN_B.z1 - RUN_B.z0 - 4);
+    if (previous&&Math.hypot(a.x-previous.x,a.z-previous.z)<2)continue;
     if (!runnerFree(R, a.x, a.z, RUN_M + 0.5)) continue;
     let ok = !r14PointHit(a.x, a.z, 0, 2.0, 1.5); for (const q of R.carPolys) { polyNear(q, a.x, a.z, _ro); if (_ro[0] < RUN_M + 2.5) ok = false; }
     if (ok) { found = true; break; }
   }
   if (!found) return null; // do not spawn in the last rejected sample; retry later
-  const ang = rr() * 6.283; a.hx = Math.cos(ang); a.hz = Math.sin(ang); a.px = a.x; a.pz = a.z; a.gx = a.x; a.gz = a.z; runnerGoal(R, a); return a;
+  const ang = rr() * 6.283; a.hx = Math.cos(ang); a.hz = Math.sin(ang); a.px = a.x; a.pz = a.z; a.gx = a.x; a.gz = a.z; if(!runnerGoal(R,a,true))return null; return a;
 };
 const runnerInit = (R) => {
   R.ag = []; R.rr = P2.rng(4201); R.resp = 0; R.t = 0; R.acc = 0; R.jumperDead = null; R.skipJump = -1;
@@ -1357,9 +1388,10 @@ if (!flags.TEST) {
     if (openK < 0.5) r14ResetDeaths(false);
     else if (!live) for (const v of r14Vehicles()) if (v.dead && v.dead.shadow) v.dead.shadow.visible = false;
     if (groundPuffs) { gFires.forEach((f, i) => {
-      gMarks[i].position.set(f.position.x, 1.3, f.position.z); gMarks[i].rotation.x = f.visible && live ? 0 : Math.PI;
+      const smoking=live&&f.visible&&!!anim.beam?.visible;
+      gMarks[i].position.set(f.position.x, 1.3, f.position.z); gMarks[i].rotation.x = smoking ? 0 : Math.PI;
       const ign = i < anim.groundFires.length ? 11.2 + D : f.userData.t0;   /* breath-landing fires ignite with the fire window; sweep-trail fires at their own drop time t0 (-1 = not dropped yet) */
-      gAt[i].ramp = ign < 0 ? 0 : sstep(0.4, 2.4, cyc - ign); }); }
+      gAt[i].ramp = !smoking || ign < 0 ? 0 : sstep(0.4, 2.4, cyc - ign); }); }
     if (lifeGroup) lifeGroup.visible = stageSmoke;
     (anim.clouds || []).forEach((c) => { const L = CLOUD_L[c.userData.base[1]]; c.visible = fx; c.position.x = (((c.userData.base[0] + L.v * tt + L.wrap) % (2 * L.wrap)) + 2 * L.wrap) % (2 * L.wrap) - L.wrap; });
     if (anim.truck) {   // fire engine: enters AFTER fire and smoke, parks, then sprays; stays (spraying) until the world folds
@@ -1505,7 +1537,7 @@ if (!flags.TEST) {
         // A waiting identity retries only after its own imprint has cleared. Never render a rejected spawn.
         for (let i = 0; i < R.N; i++) {
           const a = R.ag[i];
-          if (!a || (live && a.dead && tt >= a.dead.clearAt)) { if (a && a.dead) r14Smoke(i,null,tt); R.resp++; R.ag[i] = runnerNew(R,i,false); }
+          if (!a || (live && a.dead && tt >= a.dead.clearAt)) { if (a && a.dead) r14Smoke(i,null,tt); R.resp++; const next=runnerNew(R,i,false,a?.dead); if(next)R.ag[i]=next; }
         }
         R.acc += Math.min(dt, 0.25); while (R.acc >= 1 / 60) { runnerStep(R, 1 / 60); R.acc -= 1 / 60; }
         const grow = sstep(1.0, 1.7, smokeClock), t = smokeClock, cam = H.camera.position;
@@ -1520,7 +1552,7 @@ if (!flags.TEST) {
           a.rx = a.x - a.hz * wv; a.rz = a.z + a.hx * wv;
           const roll=0.22*Math.sin(t*17+R.ph[i])+0.18*Math.max(-1,Math.min(1,a.hx)), b=r14ActorBounds(roll,R.sc[i]);
           if (live && !a.dead && r14PointHit(a.rx,a.rz,b.lo,b.hi,Math.min(R14_RUN_RADIUS,b.r))) a.dead = r14RunnerDeath(a.rx,a.rz,R.sc[i],tt);
-          if (a.dead) { if (live) black(i,a.dead); else { R.im.setMatrixAt(i,_rm0); r14Smoke(i,null,tt); } return; }
+          if (a.dead) { if (live&&tt<a.dead.clearAt) black(i,a.dead); else { R.im.setMatrixAt(i,_rm0); r14Smoke(i,null,tt); } return; }
           r14Smoke(i,null,tt);
           put(i,a.rx,Math.abs(Math.sin(t*7+R.ph[i]))*0.10,a.rz,0.22*Math.sin(t*17+R.ph[i])+0.18*Math.max(-1,Math.min(1,a.hx)),R.sc[i]*grow*Math.min(1,(R.t-a.born)/0.7));
         });
@@ -1594,9 +1626,12 @@ if (!flags.TEST) {
       const k = sstep(start, start + 0.45, cyc) * (1 - sstep(chargeEnd, 11.0 + D, cyc));
       card.visible = live && k > 0.001 && cyc < 11.0 + D;
       if (!card.visible) return;
-      const a = i * Math.PI * 2 / chargeCards.length + (i % 2 ? -0.22 : 0.22) * tt;
-      card.position.set(Math.cos(a) * 7.4, 8 + (i % 3) * 4 + 0.45 * Math.sin(tt * 5 + i), Math.sin(a) * 5.7);
-      monster.localToWorld(card.position); card.rotation.set(0, -a, 0.4 * Math.sin(tt * 7 + i)); card.scale.setScalar(k * poseK);
+      const a = i * Math.PI * 2 / chargeCards.length;
+      card.position.set(Math.cos(a) * 7.4, 8 + (i % 3) * 4, Math.sin(a) * 5.7);
+      monster.localToWorld(card.position);
+      const phase=tt*2*Math.PI*(12+i%3*2)+i*1.7;
+      card.rotation.set(0.10*Math.sin(phase), -a+0.12*Math.cos(phase), 0.18*Math.sin(phase+0.8));
+      card.scale.setScalar(k*poseK*(0.94+0.06*Math.sin(phase+1.1)));
     });
     if (anim.beam) { const on = live && cyc > 11.0 + D && cyc < 12.8 + D + E; anim.beam.visible = on; if (on) { anim.beam.rotation.x = JET_K * breath; const grow = Math.min(1, (cyc - 11.0 - D) / 0.3) * (1 - sstep(12.5 + D + E, 12.8 + D + E, cyc));
       for (const part of anim.beamParts || []) {   // core steady, rolling layers pulsing out of phase
@@ -1629,7 +1664,7 @@ if (!flags.TEST) {
     if (anim.beam) anim.beam.visible = false;
     anim.tankRig.forEach((r, i) => {
       [r.x, r.z, r.yaw] = r.home; r.tx = r.x; r.tz = r.z; r.rng = P2.rng(5200 + i * 17);
-      r.state = 'wait'; r.wait = 1.2 + i * 0.8; r.flashT = -9;
+      r.state = 'wait'; r.wait = 1.2 + i * 0.8; r.moveT=0; r.flashT = -9;
       r.h.group.position.x = r.x; r.h.group.position.z = r.z; r.h.group.rotation.y = r.yaw;
       tkAim(r.x, r.z, r.yaw, r.aim); r.tip = [r.aim[3], 1.4, r.aim[4]];
       r.h.tg.rotation.y = 0; // hinge is reset flat; the live driver aims after it stands
@@ -1647,6 +1682,6 @@ if (!flags.TEST) {
 
 // R14 read-only/pose audit entry point, only explicitly enabled by the reviewer (not ?test, which disables the show).
 if (typeof window !== 'undefined' && new URLSearchParams(location.search).has('r14audit')) {
-  window.__kaijuR14 = { H, anim, zones: TK_ZONE, homes: TK_HOME, envelopes: OBS, tkAim, tkWrap, roamStep, tankEnvelope, tankPoly: r14TankPoly, carPoly: r14CarPoly, slab: r14Slab, worldHull, gap: r14Gap, lanePlan, hazard: R14_HAZ, traffic: R14_TRAFFIC, constants: { RUN_SCALE, RUN_N, RUN_M, R14_CLEAR, R14_SHADOW_Y, R14_RUN_RADIUS, CAR_PAD, TK_BODY_PAD, TK_GUN_PAD } };
+  window.__kaijuR14 = { H, anim, zones: TK_ZONE, homes: TK_HOME, envelopes: OBS, tkAim, tkWrap, roamStep, tankEnvelope, tankPoly: r14TankPoly, tankBodyPoly: r14TankBodyPoly, carPoly: r14CarPoly, slab: r14Slab, worldHull, gap: r14Gap, lanePlan, hazard: R14_HAZ, traffic: R14_TRAFFIC, constants: { RUN_SCALE, RUN_N, RUN_M, R14_CLEAR, R14_SHADOW_Y, R14_RUN_RADIUS, CAR_PAD, TK_BODY_PAD, TK_GUN_PAD } };
 }
 H.start();
