@@ -30,6 +30,36 @@ const WIDE_K = !PORTRAIT && ASPECT > 16 / 9 ? Math.max(0.72, Math.pow((16 / 9) /
 const VIEW0 = { pitch: PORTRAIT ? 46 : (WIDE_K < 1 ? 45 : 43), dist: (PORTRAIT ? 106 : 96) * WIDE_K, target: [0, PORTRAIT ? 8 : 7, PORTRAIT ? -2 : -4] };
 const H = createHarness({ ground: C.concrete, mood: 'night', lens: { taps: 24 }, light: { mapSize: 2048 }, view: { pitch: VIEW0.pitch, dist: VIEW0.dist, target: VIEW0.target, subjectY: -0.12 }, bounds: { x0: -48, x1: 48, z0: -42, z1: 30 }, subject: [0, -3] });   // portrait: dist 106/target per Claude's prototype; subjectY -0.12 is the real portrait framing control (harness recomputes target z in portrait, Claude round-2 find)
 const { flags } = H;
+const focusFx = () => {
+  const fx = new Set(), add = (o) => { if (o) fx.add(o); };
+  for (const o of [anim.beam, anim.mouth, anim.roar, anim.smokeMound, ...(anim.rings || []), ...(anim.flameVis || []), ...(anim.groundFires || []), ...(anim.trailFires || []), ...(anim.spread || []), ...(anim.flashes || []), ...(anim.clouds || []), ...(anim.chargeCards || []), ...(anim.searchlights || []).map((q) => q.g), ...(anim.sideFires || []).map((q) => q.node), ...(anim.truck ? [...anim.truck.ribbons, ...anim.truck.splash] : []), H.scene.getObjectByName('life')]) add(o);
+  return fx;
+};
+const focusInScene = (o) => { for (let q = o; q; q = q.parent) { if (!q.visible) return false; if (q === H.scene) return true; } return false; };
+const focusSolid = (o, fx) => { if (!o.isMesh || o.isPoints || o.isSprite) return false; for (let q = o; q; q = q.parent) if (fx.has(q)) return false; const m = o.material; for (const mt of Array.isArray(m) ? m : [m]) if (mt && (mt.transparent || mt.depthWrite === false)) return false; return focusInScene(o); };
+const _fm = new THREE.Matrix4(), _fv = new THREE.Vector3();
+const focusWorld = (sel, out) => {   // world point of a stored pick, or false when it is gone (hidden, folded flat, removed)
+  if (sel.ground) { out.copy(sel.ground); return true; }
+  if (!focusInScene(sel.obj) || (H.openness ?? 1) < 0.5) return false;
+  sel.obj.updateWorldMatrix(true, false); out.copy(sel.local);
+  if (sel.inst != null) { sel.obj.getMatrixAt(sel.inst, _fm); if (Math.abs(_fm.elements[0]) + Math.abs(_fm.elements[5]) + Math.abs(_fm.elements[10]) < 1e-4) return false; out.applyMatrix4(_fm); }
+  sel.obj.localToWorld(out); return true;
+};
+function pickFocus(cx, cy) {
+  const canvas = H.renderer.domElement, rc = canvas.getBoundingClientRect(), cam = H.camera, ray = new THREE.Raycaster(), ndc = new THREE.Vector2((cx - rc.left) / rc.width * 2 - 1, -((cy - rc.top) / rc.height) * 2 + 1);
+  cam.updateMatrixWorld(); H.scene.updateMatrixWorld(); ray.setFromCamera(ndc, cam);
+  const fx = focusFx(); let sel = null;
+  for (const h of ray.intersectObject(H.scene, true)) {
+    if (!focusSolid(h.object, fx)) continue;
+    const o = h.object; let local = o.worldToLocal(h.point.clone());
+    if (h.instanceId != null && o.isInstancedMesh) { o.getMatrixAt(h.instanceId, _fm); local.applyMatrix4(_fm.invert()); }
+    sel = { obj: o, inst: h.instanceId != null && o.isInstancedMesh ? h.instanceId : null, local }; break;
+  }
+  if (!sel) { const g = H.groundAt(ndc.x, ndc.y); if (g) sel = { ground: new THREE.Vector3(g.x, g.y, g.z) }; }
+  if (!sel) return;   // nothing under the fingers: keep the last focus
+  if (!FOCUS.active) FOCUS.cur.copy(FOCUS.last);
+  FOCUS.from.copy(FOCUS.cur); FOCUS.t = 0; FOCUS.sel = sel; FOCUS.active = true;
+}
 // ---------- round 13 (MAX): pinch zooms toward the fingers; double-tap returns to the default view ----------
 // The kit's pinch only changes view.dist round a fixed target, so zooming always centred on the monster. Here the
 // camera TARGET is slid toward the ground point under the pinch midpoint (or the wheel cursor) by the same factor
@@ -38,10 +68,11 @@ const { flags } = H;
 // opening view (position, angle, zoom) in one go; because a single tap is the kit's fold gesture, the second tap
 // first re-asserts the fold state the first tap found, cancelling its toggle before the hinges have moved far.
 {
+  const DEF_DIST = H.view.dist;
   const DEF = { yaw: H.view.yaw, pitch: H.view.pitch, dist: H.view.dist, tx: H.target.x, ty: H.target.y, tz: H.target.z };
   const canvas = H.renderer.domElement, myPtrs = new Map();
   let pinchPt = null, pinchT = -1e4, wheelPt = null, wheelT = -1e4, lastDist = H.view.dist;
-  let lastTapT = -1e4, lastTapXY = null, pairOpen = true, pendingReset = false;
+  let lastTapT = -1e4, lastTapXY = null, pairOpen = true, pendingReset = false, pinchPicked = false;
   const cancelPair = () => { lastTapT = -1e4; lastTapXY = null; };
   const invalidate = () => { cancelPair(); for (const p of myPtrs.values()) p.invalid = true; };
   const stamp = (e) => {
@@ -55,25 +86,25 @@ const { flags } = H;
       p.x = e.clientX; p.y = e.clientY;
       if (p.moved >= 6) { p.invalid = true; cancelPair(); }
     }
-    if (myPtrs.size === 2) { const [a, b] = [...myPtrs.values()]; pinchPt = [(a.x + b.x) / 2, (a.y + b.y) / 2]; pinchT = performance.now(); }
+    if (myPtrs.size === 2) { const [a, b] = [...myPtrs.values()]; pinchPt = [(a.x + b.x) / 2, (a.y + b.y) / 2]; pinchT = performance.now(); if (!pinchPicked) { pinchPicked = true; pickFocus(pinchPt[0], pinchPt[1]); } }
   };
   addEventListener('pointerdown', stamp, true); addEventListener('pointermove', stamp, true);
   const drop = (e) => {
     const p = myPtrs.get(e.pointerId), single = myPtrs.size === 1;
-    myPtrs.delete(e.pointerId); if (myPtrs.size < 2) pinchPt = null;
+    myPtrs.delete(e.pointerId); if (myPtrs.size < 2) { pinchPt = null; pinchPicked = false; }
     if (!p || !single || p.invalid || e.type !== 'pointerup' || e.target !== canvas || p.moved + Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y) >= 6) { cancelPair(); return; }
     const now = performance.now();
     if (lastTapXY && now - lastTapT < 320 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 48) { pendingReset = true; cancelPair(); }
     else { lastTapT = now; lastTapXY = [e.clientX, e.clientY]; pairOpen = (H.openness ?? 1) > 0.5; }
   };
   addEventListener('pointerup', drop, true); addEventListener('pointercancel', drop, true);
-  addEventListener('blur', () => { invalidate(); myPtrs.clear(); pinchPt = null; });
-  canvas.addEventListener('wheel', (e) => { cancelPair(); wheelPt = [e.clientX, e.clientY]; wheelT = performance.now(); }, true);
+  addEventListener('blur', () => { invalidate(); myPtrs.clear(); pinchPt = null; pinchPicked = false; });
+  canvas.addEventListener('wheel', (e) => { cancelPair(); const nw = performance.now(); if (nw - wheelT > 350) pickFocus(e.clientX, e.clientY); wheelPt = [e.clientX, e.clientY]; wheelT = nw; }, true);
   H.onStep(() => {   // step hooks run before the camera is placed, so the shifted target is used by this very frame
     if (pendingReset) {   // a double tap was seen since the last step: undo the fold toggle it caused, then reset the camera (see below)
       pendingReset = false; H.setOpen(pairOpen);
       H.view.yaw = H.view.tyaw = DEF.yaw; H.view.pitch = H.view.tpitch = DEF.pitch; H.view.dist = lastDist = DEF.dist;
-      H.target.set(DEF.tx, DEF.ty, DEF.tz); return;
+      H.target.set(DEF.tx, DEF.ty, DEF.tz); focusReset(); return;   /* round 18: the reset also restores the default focus and lens and drops the picked surface */
     }
     const d = H.view.dist, k = d / lastDist; lastDist = d;
     if (Math.abs(k - 1) < 1e-4) return;
@@ -83,11 +114,43 @@ const { flags } = H;
     H.target.set(g.x + (H.target.x - g.x) * k, g.y + (H.target.y - g.y) * k, g.z + (H.target.z - g.z) * k);
     H.target.x = THREE.MathUtils.clamp(H.target.x, -60, 60); H.target.z = THREE.MathUtils.clamp(H.target.z, -55, 42); H.target.y = THREE.MathUtils.clamp(H.target.y, 0, 30);
   });
-  // The reset itself is deferred to the next step hook (pendingReset above): the kit registers its own tap
+  H.onStep((t, dt) => {   // round 18: hand the lens focus over smoothly, follow the picked surface, and ease the depth of field with the zoom
+  const k = 1 - Math.exp(-dt / DOF_TAU), [mb, mm] = dofMul(DEF_DIST / H.view.dist); FOCUS.ratio = DEF_DIST / H.view.dist;
+  FOCUS.mulB += (mb - FOCUS.mulB) * k; FOCUS.mulM += (mm - FOCUS.mulM) * k;
+  if (!FOCUS.active) return;
+  let want = _fv;
+  if (FOCUS.sel && !focusWorld(FOCUS.sel, _fv)) { FOCUS.sel = null; FOCUS.from.copy(FOCUS.cur); FOCUS.t = 0; }
+  if (!FOCUS.sel) want = H.target; else want = _fv;
+  FOCUS.t = Math.min(1, FOCUS.t + dt / FOCUS_TAU); const e = FOCUS.t * FOCUS.t * (3 - 2 * FOCUS.t);
+  FOCUS.cur.lerpVectors(FOCUS.from, want, e);
+});
+H.renderHook = (post) => {
+  FOCUS.last.copy(post.focus);   // the harness's own choice this frame (the default the next pick blends from)
+  if (FOCUS.active) post.focus.copy(FOCUS.cur);
+  const o = post.o; if (!FOCUS.base) FOCUS.base = { fb: o.focusBand, mb: o.maxBlur };
+  if (FOCUS.wrote) { if (o.focusBand !== FOCUS.wrote.fb) FOCUS.base.fb = o.focusBand; if (o.maxBlur !== FOCUS.wrote.mb) FOCUS.base.mb = o.maxBlur; }
+  o.focusBand = FOCUS.base.fb * FOCUS.mulB; o.maxBlur = FOCUS.base.mb * FOCUS.mulM; FOCUS.wrote = { fb: o.focusBand, mb: o.maxBlur };
+};
+// The reset itself is deferred to the next step hook (pendingReset above): the kit registers its own tap
   // handler at H.start(), AFTER this scene code, so its fold toggle lands after anything done inside the event
   // itself - the step hook is the first moment guaranteed to have the last word. pairOpen is the fold state the
   // FIRST tap of the pair found (openness has not moved yet at that instant, whichever handler ran first).
 }
+// ---------- round 18 (MAX): the lens focus follows the surface under the pinch / wheel, and the depth of field narrows with zoom ----------
+// The camera target stays where it was (the kit's view.dist + the zoom-to-point shift above); only post.focus is separated from it:
+// it is set in H.renderHook (harness.js, right before post.render) and the lens band / blur radius follow zoomRatio = default distance / current distance.
+// Selection happens ONCE per gesture (second finger down, or the first wheel tick after >350 ms of quiet), by a ray through the pinch midpoint / cursor that
+// skips every effect (smoke, flames, beam, mouth glow, rings, searchlights, water, clouds, charge cards) and takes the first solid surface (or the ground point).
+// The pick is stored as a point in that mesh's local frame (instance-local for the runners), so a moving object keeps its focus and orbiting never moves it.
+const FOCUS = H.focusState = { sel: null, active: false, cur: new THREE.Vector3(), from: new THREE.Vector3(), t: 1, last: new THREE.Vector3(), mulB: 1, mulM: 1, base: null, wrote: null, ratio: 1 };
+const FOCUS_TAU = 0.2, DOF_TAU = 0.12;   /* focus hand-over time (s) and the smoothing of the lens change */
+const DOF_ZOOM = [[1.0, 0.30, 18], [1.5, 0.38, 13.3], [2.0, 0.47, 8.7], [2.5, 0.55, 4.0]];   /* zoomRatio, focusBand, maxBlur (Round-17 reference 0.30 / 18); applied as ratios to the lens values actually in effect */
+const dofMul = (ratio) => {
+  const r = Math.min(DOF_ZOOM[DOF_ZOOM.length - 1][0], Math.max(1, ratio)); let i = 0; while (i < DOF_ZOOM.length - 2 && r > DOF_ZOOM[i + 1][0]) i++;
+  const a = DOF_ZOOM[i], b = DOF_ZOOM[i + 1], u = (r - a[0]) / (b[0] - a[0]), e = u * u * (3 - 2 * u);
+  return [THREE.MathUtils.lerp(a[1], b[1], e) / DOF_ZOOM[0][1], THREE.MathUtils.lerp(a[2], b[2], e) / DOF_ZOOM[0][2]];
+};
+const focusReset = () => { FOCUS.sel = null; FOCUS.active = false; FOCUS.t = 1; FOCUS.mulB = FOCUS.mulM = 1; };
 const D = P2.draw2;
 let rnd = P2.rng(4242);
 const between = (a, b) => a + rnd() * (b - a);
@@ -235,22 +298,31 @@ const monster = new THREE.Group();
     ],
     roof: dark,
   };
-  const headNode = add(fb(block(5.0, 5.4, 3.4, headPaints, 61)), 0, 19.2, 1.3);
+  // round 18 (MAX): the whole head rides HEAD_UP higher (base y 19.2 -> 21.7, size unchanged) so the open jaw clears the chest. Jaw, mouth light, beam origin, head spines and slots are children of the head and follow;
+  // the roar rings are re-aimed by the same constant. The paper neck below joins the torso top to the raised head (behind the jaw hinge, so the jaw never swings through it).
+  const HEAD_UP = 2.5; anim.HEAD_UP = HEAD_UP;
+  const headNode = add(fb(block(5.0, 5.4, 3.4, headPaints, 61)), 0, 19.2 + HEAD_UP, 1.3);
+  const NECK = { w: 4.0, d: 2.2, y0: 17.5, z: -1.6 }; NECK.h = 19.2 + HEAD_UP + 0.5 - NECK.y0;   /* bottom 1.5 inside the torso (top 19.0), top 0.5 inside the head; z -2.7..-0.5, behind the jaw hinge (z -0.1) with room for the head-sweep yaw of the jaw's rear corners */
+  const neck = add(fb(block(NECK.w, NECK.d, NECK.h, { wall: skin, roof: skin }, 64)), 0, NECK.y0, NECK.z);
   const jawPaint = (P) => { P.fill(C.skinDark); P.draw(() => { const { box, g } = P; g.fillStyle = '#a04a3a'; g.fillRect(box.x0 + 2, box.y0 + 2, box.w - 4, box.h - 4); g.fillStyle = '#e9e2cf'; const n = 6; for (let i = 0; i < n; i++) { const x = box.x0 + box.w * (0.12 + i * 0.13); g.beginPath(); g.moveTo(x, box.y1); g.lineTo(x + box.w * 0.05, box.y1); g.lineTo(x + box.w * 0.025, box.y1 - box.h * 0.3); g.closePath(); g.fill(); } }); };
   // R16: lower jaw hinges at the rear of the mouth, in the head's frame.
   // The beam stays a sibling of the hinge, with its original transform.
-  const jawPivot = new THREE.Group(); jawPivot.position.set(0, -0.6, -1.6); headNode.add(jawPivot);
+  const JAW_FWD = 0.2;   /* round 18: hinge moved forward along the head's local +Z (tested 0.2 / 0.3 / 0.4, smallest working value kept) */
+  const JAW = { py: -0.6, pz: -1.6, d: 4.2, h: 0.9, front: 2.7 };   /* hinge height/z in the head frame, jaw block depth/height, head front face z */
+  anim.JAW = JAW; anim.JAW_FWD = JAW_FWD; anim.jawComp = 0;
+  const jawPivot = new THREE.Group(); jawPivot.position.set(0, JAW.py, JAW.pz + JAW_FWD); headNode.add(jawPivot);
   const jaw = fb(block(3.8, 4.2, 0.9, { wall: jawPaint, roof: jawPaint }, 63));
   jaw.position.set(0, 0, 2.1); jawPivot.add(jaw);
   anim.head = headNode; anim.jaw = jawPivot;
   anim.jawFollow = p => {
     const k = THREE.MathUtils.smoothstep(p, 0, 0.35);
-    jawPivot.position.z = THREE.MathUtils.lerp(0.04, -1.6, k);
+    jawPivot.position.z = THREE.MathUtils.lerp(0.04, JAW.pz + anim.JAW_FWD + anim.jawComp, k);
     jaw.position.z = THREE.MathUtils.lerp(0.04, 2.1, k);
     jawPivot.rotation.x = 0;
   };
   // A die-cut paper charge, not a light or halo. Its centre stays inside the mouth gap.
-  const mouth = new THREE.Group(); mouth.position.set(0, -0.82, 2.74); headNode.add(mouth);
+  const mouthAnchor = new THREE.Object3D(); mouthAnchor.position.set(0, -0.82, 2.74); headNode.add(mouthAnchor); anim.mouthAnchor = mouthAnchor;   /* round 18: ONE mouth point (opening centre, updated every frame from the jaw pose by updateMouthAnchor); the glow card and the jet origin both hang off it */
+  const mouth = new THREE.Group(); mouthAnchor.add(mouth);
   const mouthCard = P3.makeCard([[-1.25,0],[-1.05,-0.44],[0,-0.60],[1.05,-0.44],[1.25,0],[0.9,0.42],[0,0.56],[-0.9,0.42]], {
     ...cardOpts(), seed: 1660, back: 'mirror', paint: P => {
       P.gradient('#9fdcff', '#0f6fd0', 0.5); P.draw(() => { const {box,g}=P; g.fillStyle='#eaf7ff'; g.beginPath(); g.ellipse(box.x0+box.w*0.5,box.y0+box.h*0.5,box.w*0.23,box.h*0.28,0,0,2*Math.PI); g.fill(); });
@@ -286,7 +358,7 @@ const monster = new THREE.Group();
       const wrap = new THREE.Group(); wrap.rotation.z = Math.PI / 2; const b = beamCard(len, wid, col, sd + 1, tq); b.rotation.y = -Math.PI / 2; wrap.add(b); pair.add(wrap);
       beam.add(pair); anim.beamParts.push({ g: pair, kind });
     }
-    beam.position.set(0, 0.9, 2.6); beam.visible = false; headNode.add(beam); anim.beam = beam;
+    beam.position.set(0, 0.9, 2.6); beam.visible = false; headNode.add(beam); anim.beam = beam;   /* round 18: position is driven from mouthAnchor every frame (+BEAM_DZ), this is only the folded default */
   }
   // glowing back spines: big on the torso, shrinking down the tail
   const spinePaint = (P) => { P.gradient('#9fdcff', '#0f6fd0', 0.5); P.draw(() => { const { box, g } = P; g.fillStyle = P2.rgba('#eaf7ff', 0.85); g.beginPath(); g.moveTo(box.x0 + box.w * 0.45, box.y0); g.lineTo(box.x0 + box.w * 0.55, box.y0); g.lineTo(box.x0 + box.w * 0.5, box.y1 - box.h * 0.08); g.closePath(); g.fill(); }); P.innerShade('#0b4f86', { alpha: 0.4, blurPx: 4 }); P.glow((g) => { const b = P.box; g.fillRect(b.x0, b.y0, b.w, b.h); }); };
@@ -349,7 +421,7 @@ const monster = new THREE.Group();
   // ROAAAR!! burst riding above the head
   const burst = []; for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, r = i % 2 ? 0.82 : 1; burst.push([Math.cos(a) * 5.4 * r, Math.sin(a) * 1.9 * r + 1.9]); }
   const roar = P3.makeCard(burst, { ...cardOpts(), seed: 99, paint: (P) => { P.fill('#fff8ee'); P.draw(() => { const { box, g } = P; const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2; g.save(); g.translate(cx, cy); g.scale(1, -1); g.font = `900 ${box.h * 0.52}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = box.h * 0.09; g.strokeStyle = '#221d16'; g.strokeText('ROAAAR!!', 0, 0); g.fillStyle = '#c8352a'; g.fillText('ROAAAR!!', 0, 0); g.restore(); }); P.innerShade('#a33c14', { alpha: 0.25, blurPx: 5 }); } });
-  roar.position.set(2.2, 24.4, 1.6); roar.rotation.z = -0.1; monster.add(roar); anim.roar = roar; roar.visible = false;
+  roar.position.set(2.2, 24.4 + HEAD_UP, 1.6); roar.rotation.z = -0.1; monster.add(roar); anim.roar = roar; roar.visible = false;
   // shockwave rings from the mouth (director's cut #2, MAX picked it 2026-12-18): paper rings that
   // expand outward while it roars. The ROAAAR card above stays in the code as the fallback, just never shown.
   anim.rings = [];
@@ -364,7 +436,7 @@ const monster = new THREE.Group();
         const a0 = s * (Math.PI * 2 / 3) + 0.18, a1 = (s + 1) * (Math.PI * 2 / 3) - 0.18;
         grp.add(P3.makeCard(segPts(a0, a1, 3, 2.42), { ...cardOpts(), seed: 421 + i * 7 + s, paint: segPaint }));
       }
-      grp.position.set(0.8, 21.3, 5.2); grp.visible = false; monster.add(grp); anim.rings.push(grp);
+      grp.position.set(0.8, 21.3 + HEAD_UP, 5.2); grp.visible = false; monster.add(grp); anim.rings.push(grp);
     }
   }
   // upper-body pivot at hip height (GPT R04-2): everything except legs/feet/claws/tail is re-parented
@@ -375,6 +447,7 @@ const monster = new THREE.Group();
   for (const ch of [...monster.children]) { if (ch !== upper && !groundKids.has(ch)) upper.attach(ch); }
   // flatten hookup: only the box walls squash (torso/arm tilts ease out too). Nothing the driver animates (upper pivot, head sweep, jaw, tail) is touched.
   const zEase = flatBits.filter((b) => b.parent === upper || b.parent === monster).map((b, i) => [b, b.position.z, i * 0.03]);   // feet/head/jaw sit proud of the torso: bring every layer down to the paper stack when flat
+  { const hl = zEase.find((q) => q[0] === headNode), nk = zEase.find((q) => q[0] === neck); if (hl && nk) nk[2] = hl[2] - 0.015; }   /* round 18: the neck lies between torso and head in the flat stack (head layer - 0.015), so the folded pile is exactly as thick as before */
   monster.userData.follow = (p) => {
     const e = THREE.MathUtils.smoothstep(p, 0, 0.35);
     for (const [b, z0, layer] of zEase) b.position.z = THREE.MathUtils.lerp(layer, z0, e);
@@ -1436,6 +1509,7 @@ if (!flags.TEST) {
     });
     card.visible = false; card.traverse(o => { o.castShadow = false; }); H.scene.add(card); return card;
   });
+  anim.chargeCards = chargeCards;   /* round 18: registered so the focus picker can skip these effect cards */
   H.onStep((t, dt) => {
     const openK = H.openness ?? 1, standing = openK > 0.97, fx = openK > 0.5;
     if (standing) animT += dt;
@@ -1664,7 +1738,8 @@ if (!flags.TEST) {
     if (live && stageSmoke) life.update(dt, H.target);
     function updateBreath() {
     // BREATH LEAN (MAX round 5): the whole upper body folds forward over the hips for the breath - upper pivot only, feet stay put
-    const SWEEP_AMP = 0.15, SWEEP_W = 2 * Math.PI * 0.75, JET_K = 0.60;   // jet pitch coefficient: re-aimed from the mouth's measured pose in the new crouch so the landing stays on the discs
+    const SWEEP_AMP = 0.15, SWEEP_W = 2 * Math.PI * 0.75, JET_K = 0.60, JET_FIX = 0.042;   /* round 18: JET_FIX = extra smooth jet pitch (x breath) that returns the landing to the Round-17 trace after the head/mouth moved */
+    const JAW_OPEN = 0.65, JAW_COMP_MAX = 1.8, JAW_COMP_P0 = 0.5, JAW_COMP_P1 = 0.8, BEAM_DZ = 0.2;   /* round 18: max jaw opening (kept 0.72), extra hinge advance, the head-pitch + jaw-angle range it ramps over, and the jet's step out of the mouth centre (clears the teeth) */   // jet pitch coefficient: re-aimed from the mouth's measured pose in the new crouch so the landing stays on the discs
     const LEAN = 0.45, leanK = sstep(10.0 + D, 11.1 + D, cyc) * (1 - sstep(12.8 + D + E, 14.0 + D + E, cyc));   // folds forward just before the breath, holds through it, rises with the head-down
     const raise = sstep(9.7 + D, 10.6 + D, cyc) - sstep(12.9 + D + E, 13.9 + D + E, cyc);
     const breath = sstep(11.0 + D, 11.35 + D, cyc) * (1 - sstep(12.5 + D + E, 12.9 + D + E, cyc));
@@ -1675,7 +1750,15 @@ if (!flags.TEST) {
     if (anim.head) anim.head.rotation.x = poseK * (-0.38 * raise + 0.52 * breath);
     // Jaw opens throughout the charge, holds through the unchanged beam window, then closes.
     const jawK=sstep(8.95,18.85,cyc)*(1-sstep(23.9,25.0,cyc));
-    if(anim.jaw)anim.jaw.rotation.x=poseK*0.72*jawK;
+    /* round 18: pose-linked forward hinge compensation (0 folded, smooth in/out with the head pitch), then the single mouth anchor */
+    const jawRx = poseK * JAW_OPEN * jawK;   /* the jaw's own angle this frame */
+    anim.jawComp = poseK * JAW_COMP_MAX * sstep(JAW_COMP_P0, JAW_COMP_P1, (anim.head ? anim.head.rotation.x : 0) + jawRx);   /* keyed on head pitch + jaw angle = how steeply the jaw tip points down */
+    if (anim.jawFollow && anim.monsterH) anim.jawFollow(anim.monsterH.p);
+    if(anim.jaw)anim.jaw.rotation.x=jawRx;
+    if (anim.mouthAnchor && anim.jaw) { const J = anim.JAW, th = anim.jaw.rotation.x, c = Math.cos(th), sn = Math.sin(th), pz = J.pz + anim.JAW_FWD + anim.jawComp;
+      const fy = J.py + J.h * c - J.d * sn, fz = pz + J.h * sn + J.d * c;   /* lower-jaw front/top edge in the head frame; the upper jaw front edge is (y 0, z J.front) */
+      anim.mouthAnchor.position.set(0, 0.5 * fy, 0.5 * (J.front + fz));
+      if (anim.beam) anim.beam.position.set(0, anim.mouthAnchor.position.y, anim.mouthAnchor.position.z + BEAM_DZ); }
     if(anim.mouth){
       const charge=sstep(8.95,18.85,cyc),k=charge*(1-sstep(19.4,19.7,cyc));
       anim.mouth.visible=live&&poseK>0.97&&k>0.001;
@@ -1683,7 +1766,7 @@ if (!flags.TEST) {
       anim.mouthCard.userData.setGlow(0.55*k);
     }
     if (anim.roar) anim.roar.visible = false;   // text card retired in favour of the rings (kept as fallback)
-    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + D + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 15.1 - lt * 2.4 * breath; } });   // ring y is in upper-pivot space: 21.3 - 6.2
+    (anim.rings || []).forEach((ring, i) => { const lt = cyc - (10.55 + D + i * 0.22); const on = live && lt > 0 && lt < 1.15; ring.visible = on; if (on) { const k = lt / 1.15; ring.scale.setScalar(0.35 + k * 1.95); ring.rotation.x = -0.38 * raise + 0.3 * breath; ring.position.z = 5.2 + lt * 2.6 * (1 - 0.25 * breath); ring.position.y = 15.1 + anim.HEAD_UP - lt * 2.4 * breath; } });   // ring y is in upper-pivot space: 21.3 + HEAD_UP - 6.2
     // CHARGE-UP, physical not luminous (MAX, 2026-12-18: no glow wave - the spines themselves grow):
     // each spine sits retracted in its slit (30% stub) and pokes out in three ratchet steps, tail tip
     // first, neck last (8.95-10.45 s, once the stance below has settled); they stay out through the
@@ -1726,7 +1809,7 @@ if (!flags.TEST) {
       card.rotation.set(0.10*Math.sin(phase), -a+0.12*Math.cos(phase), 0.18*Math.sin(phase+0.8));
       card.scale.setScalar(k*poseK*(0.94+0.06*Math.sin(phase+1.1)));
     });
-    if (anim.beam) { const on = live && cyc > 11.0 + D && cyc < 12.8 + D + E; anim.beam.visible = on; if (on) { anim.beam.rotation.x = JET_K * breath; const grow = Math.min(1, (cyc - 11.0 - D) / 0.3) * (1 - sstep(12.5 + D + E, 12.8 + D + E, cyc));
+    if (anim.beam) { const on = live && cyc > 11.0 + D && cyc < 12.8 + D + E; anim.beam.visible = on; if (on) { anim.beam.rotation.x = (JET_K + JET_FIX) * breath; const grow = Math.min(1, (cyc - 11.0 - D) / 0.3) * (1 - sstep(12.5 + D + E, 12.8 + D + E, cyc));
       for (const part of anim.beamParts || []) {   // core steady, rolling layers pulsing out of phase
         if (part.kind !== 'core') part.g.rotation.z = tt * ({ roll: 4.2, roll2: -5.1, tongue: 3.3, tongue2: -2.7 }[part.kind] || 0);   // the ribbons twist about the jet axis: a curling tongue, not a cone
         if (part.kind === 'core') part.g.scale.set(0.97 + 0.05 * Math.sin(tt * 37), 0.97 + 0.05 * Math.cos(tt * 33), Math.max(0.05, grow));
